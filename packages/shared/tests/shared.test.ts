@@ -11,6 +11,8 @@ import {
   computeUpcomingReminders,
   expandEventOccurrences,
   expandEventsWithExceptions,
+  getKoreanHoliday,
+  getLunarDate,
   isAttachmentExpired,
   mergeDeltaRecords,
   parseRRule,
@@ -365,5 +367,30 @@ describe('Map links & reminders / attachment TTL', () => {
       ),
       true
     );
+  });
+});
+
+describe('Korean lunar date & holidays', () => {
+  it('converts solar dates to Korean lunar labels including leap months', () => {
+    const seollal = getLunarDate('2026-02-17');
+    assert.deepEqual(seollal, { month: 1, day: 1, isLeapMonth: false, label: '1.1' });
+
+    const buddha = getLunarDate('2026-05-24');
+    assert.deepEqual(buddha, { month: 4, day: 8, isLeapMonth: false, label: '4.8' });
+
+    const chuseok = getLunarDate('2026-09-25');
+    assert.deepEqual(chuseok, { month: 8, day: 15, isLeapMonth: false, label: '8.15' });
+
+    const leap = getLunarDate('2025-07-25');
+    assert.deepEqual(leap, { month: 6, day: 1, isLeapMonth: true, label: '윤6.1' });
+  });
+
+  it('resolves solar and lunar Korean public holidays', () => {
+    assert.equal(getKoreanHoliday('2026-02-16')?.name, '설날 연휴');
+    assert.equal(getKoreanHoliday('2026-02-17')?.name, '설날');
+    assert.equal(getKoreanHoliday('2026-05-24')?.name, '부처님오신날');
+    assert.equal(getKoreanHoliday('2026-09-25')?.name, '추석');
+    assert.equal(getKoreanHoliday('2026-03-01')?.name, '삼일절');
+    assert.equal(getKoreanHoliday('2026-12-09'), null);
   });
 });

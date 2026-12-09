@@ -4,9 +4,14 @@ import {
   buildMonthGrid,
   buildQuickMemoEvent,
   expandEventsWithExceptions,
+  getKoreanHoliday,
+  getLunarDate,
   mergeDeltaRecords,
   resolveEventColor,
+  shouldApplyRemoteRecord,
+  toLocalDateKey,
   type Calendar,
+  type CalendarDayHighlight,
   type CalendarEvent,
   type CalendarMember,
   type EventOccurrence,
@@ -16,6 +21,7 @@ import {
   ensureDefaultPersonalCalendar,
   fetchCalendarMembersDelta,
   fetchCalendarsDelta,
+  fetchDayHighlightsDelta,
   fetchEventsDelta,
   fetchEventsForCalendar,
   fetchUserPreferences,
@@ -25,16 +31,40 @@ import {
   signUpWithEmail,
   subscribeRealtimeSync,
   supabase,
+  updateCalendarMemberDisplay,
+  upsertCalendar,
+  upsertDayHighlight,
   upsertEvent,
   upsertPreferences,
 } from './lib/supabase.ts';
 import { setClickThrough, setDesktopPinned, setWidgetOpacity } from './lib/tauriBridge.ts';
+import { useLocalReminders } from './hooks/useLocalReminders.ts';
+import { CalendarBar } from './components/CalendarBar.tsx';
+import { DayHighlightPopover } from './components/DayHighlightPopover.tsx';
+import {
+  EventDetailModal,
+  type EventDeleteAction,
+  type EventSaveAction,
+} from './components/EventDetailModal.tsx';
+import { ReminderToastStack } from './components/ReminderToastStack.tsx';
+import { SettingsPopover } from './components/SettingsPopover.tsx';
 
 const WEEKDAYS_KO = ['일', '월', '화', '수', '목', '금', '토'];
 const LOCAL_EVENTS_KEY = 'calwidget.events.v1';
 const LOCAL_CALENDARS_KEY = 'calwidget.calendars.v1';
 const LOCAL_MEMBERS_KEY = 'calwidget.members.v1';
+const LOCAL_HIGHLIGHTS_KEY = 'calwidget.highlights.v1';
+const LOCAL_PREFS_KEY = 'calwidget.preferences.v1';
 const LOCAL_CAL_ID_KEY = 'calwidget.localCalId.v1';
+
+interface DetailModalState {
+  mode: 'create' | 'edit';
+  initialDateKey: string;
+  initialTitle?: string;
+  initialEvent?: CalendarEvent;
+  occurrenceStart?: string;
+  isRecurringInstance?: boolean;
+}
 
 function getOrCreateLocalCalendarId(): string {
   try {
@@ -89,11 +119,62 @@ function loadCached<T>(key: string, fallback: T): T {
   }
 }
 
+function mergeDayHighlights(
+  localList: readonly CalendarDayHighlight[],
+  remoteList: readonly CalendarDayHighlight[]
+): CalendarDayHighlight[] {
+  const byKey = new Map<string, CalendarDayHighlight>();
+  for (const item of localList) {
+    byKey.set(`${item.calendar_id}::${item.date_key}`, item);
+  }
+  for (const remote of remoteList) {
+    const key = `${remote.calendar_id}::${remote.date_key}`;
+    const existing = byKey.get(key);
+    if (shouldApplyRemoteRecord(existing, remote)) {
+      byKey.set(key, remote);
+    }
+  }
+  return Array.from(byKey.values());
+}
+
+function checkCalendarVisible(
+  cal: Calendar,
+  members: readonly CalendarMember[],
+  userId: string | null
+): boolean {
+  if (!userId) return cal.is_visible;
+  const member = members.find(
+    (m) => m.calendar_id === cal.id && m.user_id === userId && m.deleted_at === null
+  );
+  return member ? member.is_visible : cal.is_visible;
+}
+
+function canWriteCalendar(
+  cal: Calendar,
+  members: readonly CalendarMember[],
+  userId: string | null
+): boolean {
+  if (!userId) return true;
+  const member = members.find(
+    (m) => m.calendar_id === cal.id && m.user_id === userId && m.deleted_at === null
+  );
+  if (!member) return cal.user_id === userId;
+  return member.role === 'owner' || member.role === 'editor';
+}
+
+function formatOccurrenceTimePrefix(occ: EventOccurrence): string {
+  if (occ.event.is_all_day) return '';
+  const d = new Date(occ.occurrenceStart);
+  if (Number.isNaN(d.getTime())) return '';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
 export function App() {
   const now = new Date();
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth() + 1);
-  const [opacity, setOpacity] = useState(0.82);
   const [pinned, setPinned] = useState(true);
   const [locked, setLocked] = useState(false);
 
@@ -107,13 +188,24 @@ export function App() {
   const [events, setEvents] = useState<CalendarEvent[]>(() =>
     loadCached<CalendarEvent[]>(LOCAL_EVENTS_KEY, [])
   );
-  const [preferences, setPreferences] = useState<UserPreferences>(() => createDefaultPreferences());
+  const [dayHighlights, setDayHighlights] = useState<CalendarDayHighlight[]>(() =>
+    loadCached<CalendarDayHighlight[]>(LOCAL_HIGHLIGHTS_KEY, [])
+  );
+  const [preferences, setPreferences] = useState<UserPreferences>(() =>
+    loadCached<UserPreferences>(LOCAL_PREFS_KEY, createDefaultPreferences())
+  );
+  const [opacity, setOpacity] = useState(() => preferences.opacity);
   const activeUserRef = useRef<string | null>(null);
 
   // Quick-memo inline editor state (double-click on a date cell)
   const [editingDateKey, setEditingDateKey] = useState<string | null>(null);
   const [memoDraft, setMemoDraft] = useState('');
   const [memoColor, setMemoColor] = useState('#4F8EF7');
+
+  // Modals & Popovers
+  const [detailModal, setDetailModal] = useState<DetailModalState | null>(null);
+  const [highlightPickerDateKey, setHighlightPickerDateKey] = useState<string | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
 
   // Auth modal state
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -132,6 +224,14 @@ export function App() {
   useEffect(() => {
     localStorage.setItem(LOCAL_MEMBERS_KEY, JSON.stringify(members));
   }, [members]);
+
+  useEffect(() => {
+    localStorage.setItem(LOCAL_HIGHLIGHTS_KEY, JSON.stringify(dayHighlights));
+  }, [dayHighlights]);
+
+  useEffect(() => {
+    localStorage.setItem(LOCAL_PREFS_KEY, JSON.stringify(preferences));
+  }, [preferences]);
 
   useEffect(() => {
     void setDesktopPinned(pinned);
@@ -157,12 +257,14 @@ export function App() {
       setUserId(uid);
 
       try {
-        const [remoteCals, remoteMembers, remoteEvents, remotePrefs] = await Promise.all([
-          fetchCalendarsDelta(uid),
-          fetchCalendarMembersDelta(),
-          fetchEventsDelta(uid),
-          fetchUserPreferences(uid),
-        ]);
+        const [remoteCals, remoteMembers, remoteEvents, remoteHighlights, remotePrefs] =
+          await Promise.all([
+            fetchCalendarsDelta(uid),
+            fetchCalendarMembersDelta(),
+            fetchEventsDelta(uid),
+            fetchDayHighlightsDelta(),
+            fetchUserPreferences(uid),
+          ]);
 
         let mergedCals = remoteCals.length > 0 ? remoteCals : [];
         if (activeRecords(mergedCals).length === 0) {
@@ -188,6 +290,23 @@ export function App() {
           setEvents(remoteEvents);
         }
 
+        const localHighlights = loadCached<CalendarDayHighlight[]>(LOCAL_HIGHLIGHTS_KEY, []).filter(
+          (h) => h.updated_by === 'local' && h.deleted_at === null
+        );
+        if (primaryCal && localHighlights.length > 0) {
+          const remappedHl = localHighlights.map((h) => ({
+            ...h,
+            calendar_id: primaryCal.id,
+            updated_by: uid,
+          }));
+          const savedHl = await Promise.all(
+            remappedHl.map((h) => upsertDayHighlight(h).catch(() => h))
+          );
+          setDayHighlights(mergeDayHighlights(savedHl, remoteHighlights));
+        } else {
+          setDayHighlights(remoteHighlights);
+        }
+
         if (mergedCals.length > 0) {
           setCalendars(mergedCals);
         }
@@ -209,18 +328,27 @@ export function App() {
           setPreferences(prefs);
           setOpacity(prefs.opacity);
         },
+        onDayHighlightChange: (remoteHighlight) => {
+          setDayHighlights((prev) => mergeDayHighlights(prev, [remoteHighlight]));
+        },
         onMemberChange: (remoteMember) => {
           setMembers((prev) => mergeDeltaRecords(prev, [remoteMember]));
           if (remoteMember.user_id !== uid) return;
           if (remoteMember.deleted_at !== null) {
             setEvents((prev) => prev.filter((e) => e.calendar_id !== remoteMember.calendar_id));
             setCalendars((prev) => prev.filter((c) => c.id !== remoteMember.calendar_id));
+            setDayHighlights((prev) =>
+              prev.filter((h) => h.calendar_id !== remoteMember.calendar_id)
+            );
           } else {
             void fetchCalendarsDelta(uid)
               .then((cals) => setCalendars((prev) => mergeDeltaRecords(prev, cals)))
               .catch(console.error);
             void fetchEventsForCalendar(remoteMember.calendar_id)
               .then((calEvents) => setEvents((prev) => mergeDeltaRecords(prev, calEvents)))
+              .catch(console.error);
+            void fetchDayHighlightsDelta()
+              .then((hls) => setDayHighlights((prev) => mergeDayHighlights(prev, hls)))
               .catch(console.error);
           }
         },
@@ -233,10 +361,15 @@ export function App() {
       localStorage.removeItem(LOCAL_EVENTS_KEY);
       localStorage.removeItem(LOCAL_CALENDARS_KEY);
       localStorage.removeItem(LOCAL_MEMBERS_KEY);
+      localStorage.removeItem(LOCAL_HIGHLIGHTS_KEY);
+      localStorage.removeItem(LOCAL_PREFS_KEY);
       setEvents([]);
       setMembers([]);
+      setDayHighlights([]);
+      const defaultPrefs = createDefaultPreferences();
       setCalendars([createLocalDefaultCalendar()]);
-      setPreferences(createDefaultPreferences());
+      setPreferences(defaultPrefs);
+      setOpacity(defaultPrefs.opacity);
     };
 
     supabase.auth.getSession().then(({ data }) => {
@@ -263,6 +396,41 @@ export function App() {
     };
   }, []);
 
+  const visibleCalendarIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const cal of activeRecords(calendars)) {
+      if (checkCalendarVisible(cal, members, userId)) {
+        ids.add(cal.id);
+      }
+    }
+    return ids;
+  }, [calendars, members, userId]);
+
+  const primaryWritableCalendar = useMemo(() => {
+    const active = activeRecords(calendars);
+    return (
+      active.find((c) => visibleCalendarIds.has(c.id) && canWriteCalendar(c, members, userId)) ??
+      active.find((c) => canWriteCalendar(c, members, userId)) ??
+      active[0] ??
+      null
+    );
+  }, [calendars, visibleCalendarIds, members, userId]);
+
+  const { permission, activeToasts, requestPermission, dismissToast, snoozeToast } =
+    useLocalReminders({
+      events,
+      visibleCalendarIds,
+      enabled: true,
+    });
+
+  const orderedWeekdays = useMemo(() => {
+    const start = preferences.first_day_of_week;
+    return Array.from({ length: 7 }, (_, i) => {
+      const dow = (start + i) % 7;
+      return { dow, label: WEEKDAYS_KO[dow] };
+    });
+  }, [preferences.first_day_of_week]);
+
   const gridCells = useMemo(
     () => buildMonthGrid(viewYear, viewMonth, preferences.first_day_of_week),
     [viewYear, viewMonth, preferences.first_day_of_week]
@@ -275,14 +443,31 @@ export function App() {
       Date.parse(`${gridCells[gridCells.length - 1].dateKey}T23:59:59.999Z`) + 86_400_000
     );
     const map = new Map<string, EventOccurrence[]>();
+    const filteredEvents = events.filter((ev) => visibleCalendarIds.has(ev.calendar_id));
 
-    for (const occ of expandEventsWithExceptions(events, rangeStart, rangeEnd, { useLocalDate: true })) {
+    for (const occ of expandEventsWithExceptions(filteredEvents, rangeStart, rangeEnd, {
+      useLocalDate: true,
+    })) {
       const list = map.get(occ.dateKey) ?? [];
       list.push(occ);
       map.set(occ.dateKey, list);
     }
     return map;
-  }, [events, gridCells]);
+  }, [events, gridCells, visibleCalendarIds]);
+
+  const highlightByDate = useMemo(() => {
+    const map = new Map<string, CalendarDayHighlight>();
+    const active = activeRecords(dayHighlights).filter((h) =>
+      visibleCalendarIds.has(h.calendar_id)
+    );
+    for (const hl of active) {
+      const existing = map.get(hl.date_key);
+      if (!existing || Date.parse(hl.updated_at) >= Date.parse(existing.updated_at)) {
+        map.set(hl.date_key, hl);
+      }
+    }
+    return map;
+  }, [dayHighlights, visibleCalendarIds]);
 
   const handlePrevMonth = () => {
     if (viewMonth === 1) {
@@ -309,10 +494,10 @@ export function App() {
       return;
     }
 
-    const defaultCal = activeRecords(calendars)[0] ?? createLocalDefaultCalendar();
+    const targetCal = primaryWritableCalendar ?? createLocalDefaultCalendar();
     const newEvent = buildQuickMemoEvent({
       id: crypto.randomUUID(),
-      calendarId: defaultCal.id,
+      calendarId: targetCal.id,
       userId: userId ?? 'local',
       dateKey: editingDateKey,
       title: memoDraft,
@@ -331,18 +516,23 @@ export function App() {
         console.error('Failed to sync event:', err);
       }
     }
-  }, [editingDateKey, memoDraft, memoColor, calendars, userId]);
+  }, [editingDateKey, memoDraft, memoColor, primaryWritableCalendar, userId]);
 
   const handleToggleComplete = async (ev: CalendarEvent) => {
     const updated: CalendarEvent = {
       ...ev,
       is_completed: !ev.is_completed,
+      updated_by: userId ?? ev.updated_by,
       updated_at: new Date().toISOString(),
       version: ev.version + 1,
     };
     setEvents((prev) => mergeDeltaRecords(prev, [updated]));
     if (userId) {
-      await upsertEvent(updated).catch(console.error);
+      const saved = await upsertEvent(updated).catch((err) => {
+        console.error(err);
+        return null;
+      });
+      if (saved) setEvents((prev) => mergeDeltaRecords(prev, [saved]));
     }
   };
 
@@ -351,19 +541,101 @@ export function App() {
     const deleted: CalendarEvent = {
       ...ev,
       deleted_at: nowIso,
+      updated_by: userId ?? ev.updated_by,
       updated_at: nowIso,
       version: ev.version + 1,
     };
     setEvents((prev) => mergeDeltaRecords(prev, [deleted]));
     if (userId) {
-      await upsertEvent(deleted).catch(console.error);
+      const saved = await upsertEvent(deleted).catch((err) => {
+        console.error(err);
+        return null;
+      });
+      if (saved) setEvents((prev) => mergeDeltaRecords(prev, [saved]));
     }
   };
 
-  const handleOpacityChange = async (nextOpacity: number) => {
-    setOpacity(nextOpacity);
+  const handleSaveDetailEvent = async (action: EventSaveAction) => {
+    const target = action.kind === 'create_exception' ? action.exceptionEvent : action.event;
+    setEvents((prev) => mergeDeltaRecords(prev, [target]));
+    if (userId) {
+      try {
+        const saved = await upsertEvent(target);
+        setEvents((prev) => mergeDeltaRecords(prev, [saved]));
+      } catch (err) {
+        console.error('Failed to save event:', err);
+      }
+    }
+  };
+
+  const handleDeleteDetailEvent = async (action: EventDeleteAction) => {
+    const nowIso = new Date().toISOString();
+
+    if (action.kind === 'single' || action.kind === 'soft_delete_series') {
+      const target = action.kind === 'single' ? action.event : action.masterEvent;
+      await handleSoftDelete(target);
+      return;
+    }
+
+    if (action.kind === 'exclude_occurrence') {
+      const nextExdates = Array.from(
+        new Set([...(action.masterEvent.exdates ?? []), action.occurrenceStart])
+      );
+      const updatedMaster: CalendarEvent = {
+        ...action.masterEvent,
+        exdates: nextExdates,
+        updated_by: userId ?? action.masterEvent.updated_by,
+        updated_at: nowIso,
+        version: action.masterEvent.version + 1,
+      };
+      setEvents((prev) => mergeDeltaRecords(prev, [updatedMaster]));
+      if (userId) {
+        const saved = await upsertEvent(updatedMaster).catch((err) => {
+          console.error(err);
+          return null;
+        });
+        if (saved) setEvents((prev) => mergeDeltaRecords(prev, [saved]));
+      }
+      return;
+    }
+
+    if (action.kind === 'soft_delete_exception') {
+      const exc = action.exceptionEvent;
+      await handleSoftDelete(exc);
+      if (exc.recurrence_id && exc.original_start_at) {
+        const parent = events.find((e) => e.id === exc.recurrence_id && e.deleted_at === null);
+        if (parent) {
+          const nextExdates = Array.from(
+            new Set([...(parent.exdates ?? []), exc.original_start_at])
+          );
+          const updatedParent: CalendarEvent = {
+            ...parent,
+            exdates: nextExdates,
+            updated_by: userId ?? parent.updated_by,
+            updated_at: nowIso,
+            version: parent.version + 1,
+          };
+          setEvents((prev) => mergeDeltaRecords(prev, [updatedParent]));
+          if (userId) {
+            const saved = await upsertEvent(updatedParent).catch((err) => {
+              console.error(err);
+              return null;
+            });
+            if (saved) setEvents((prev) => mergeDeltaRecords(prev, [saved]));
+          }
+        }
+      }
+    }
+  };
+
+  const handleUpdatePreferences = async (patch: Partial<UserPreferences>) => {
+    const nextOpacity = patch.opacity ?? opacity;
+    if (patch.opacity !== undefined) {
+      setOpacity(patch.opacity);
+    }
     const updatedPrefs: UserPreferences = {
       ...preferences,
+      ...patch,
       user_id: userId ?? preferences.user_id,
       opacity: nextOpacity,
       widget_layout: {
@@ -385,10 +657,140 @@ export function App() {
     }
   };
 
+  const handleToggleCalendarVisibility = async (cal: Calendar) => {
+    const nowIso = new Date().toISOString();
+    const member = userId
+      ? members.find(
+          (m) => m.calendar_id === cal.id && m.user_id === userId && m.deleted_at === null
+        )
+      : undefined;
+
+    if (member) {
+      const updatedMember: CalendarMember = {
+        ...member,
+        is_visible: !member.is_visible,
+        updated_at: nowIso,
+      };
+      setMembers((prev) => mergeDeltaRecords(prev, [updatedMember]));
+      const saved = await updateCalendarMemberDisplay(updatedMember).catch((err) => {
+        console.error(err);
+        return null;
+      });
+      if (saved) setMembers((prev) => mergeDeltaRecords(prev, [saved]));
+      return;
+    }
+
+    const updatedCal: Calendar = {
+      ...cal,
+      is_visible: !cal.is_visible,
+      updated_at: nowIso,
+    };
+    setCalendars((prev) => mergeDeltaRecords(prev, [updatedCal]));
+    if (userId) {
+      const saved = await upsertCalendar(updatedCal).catch((err) => {
+        console.error(err);
+        return null;
+      });
+      if (saved) setCalendars((prev) => mergeDeltaRecords(prev, [saved]));
+    }
+  };
+
+  const handleSaveCalendar = async (calendar: Calendar, isNew: boolean) => {
+    setCalendars((prev) => mergeDeltaRecords(prev, [calendar]));
+    if (userId) {
+      try {
+        const saved = await upsertCalendar(calendar);
+        setCalendars((prev) => mergeDeltaRecords(prev, [saved]));
+        if (isNew) {
+          const refreshedMembers = await fetchCalendarMembersDelta();
+          setMembers((prev) => mergeDeltaRecords(prev, refreshedMembers));
+        }
+      } catch (err) {
+        console.error('Failed to save calendar:', err);
+      }
+    }
+  };
+
+  const handleDeleteCalendar = async (calendar: Calendar) => {
+    const nowIso = new Date().toISOString();
+    const deleted: Calendar = {
+      ...calendar,
+      deleted_at: nowIso,
+      updated_at: nowIso,
+    };
+    setCalendars((prev) => mergeDeltaRecords(prev, [deleted]));
+    if (userId) {
+      const saved = await upsertCalendar(deleted).catch((err) => {
+        console.error(err);
+        return null;
+      });
+      if (saved) setCalendars((prev) => mergeDeltaRecords(prev, [saved]));
+    }
+  };
+
+  const handleSelectDayHighlight = async (dateKey: string, bgColor: string) => {
+    const existing = highlightByDate.get(dateKey);
+    const targetCalId = existing?.calendar_id ?? primaryWritableCalendar?.id;
+    if (!targetCalId) return;
+
+    const nowIso = new Date().toISOString();
+    const nextHighlight: CalendarDayHighlight = {
+      id: existing?.id ?? crypto.randomUUID(),
+      calendar_id: targetCalId,
+      date_key: dateKey,
+      bg_color: bgColor,
+      updated_by: userId ?? 'local',
+      created_at: existing?.created_at ?? nowIso,
+      updated_at: nowIso,
+      deleted_at: null,
+    };
+
+    setDayHighlights((prev) => mergeDayHighlights(prev, [nextHighlight]));
+    setHighlightPickerDateKey(null);
+
+    if (userId) {
+      try {
+        const saved = await upsertDayHighlight(nextHighlight);
+        setDayHighlights((prev) => mergeDayHighlights(prev, [saved]));
+      } catch (err) {
+        console.error('Failed to save day highlight:', err);
+      }
+    }
+  };
+
+  const handleClearDayHighlight = async (dateKey: string) => {
+    const existing = highlightByDate.get(dateKey);
+    setHighlightPickerDateKey(null);
+    if (!existing) return;
+
+    const nowIso = new Date().toISOString();
+    const deletedHighlight: CalendarDayHighlight = {
+      ...existing,
+      updated_by: userId ?? existing.updated_by,
+      updated_at: nowIso,
+      deleted_at: nowIso,
+    };
+
+    setDayHighlights((prev) => mergeDayHighlights(prev, [deletedHighlight]));
+    if (userId) {
+      try {
+        const saved = await upsertDayHighlight(deletedHighlight);
+        setDayHighlights((prev) => mergeDayHighlights(prev, [saved]));
+      } catch (err) {
+        console.error('Failed to clear day highlight:', err);
+      }
+    }
+  };
+
   return (
     <div
       className="widget-shell"
+      data-theme={preferences.theme_mode}
       style={{ '--widget-opacity': opacity } as React.CSSProperties}
+      onClick={() => {
+        setHighlightPickerDateKey(null);
+        setShowSettings(false);
+      }}
     >
       <header className="widget-toolbar" data-tauri-drag-region>
         <div className="month-nav">
@@ -412,6 +814,18 @@ export function App() {
           >
             오늘
           </button>
+          <button
+            type="button"
+            className="primary-btn"
+            onClick={() =>
+              setDetailModal({
+                mode: 'create',
+                initialDateKey: toLocalDateKey(new Date()),
+              })
+            }
+          >
+            + 일정
+          </button>
         </div>
 
         <div className="widget-controls">
@@ -423,7 +837,7 @@ export function App() {
               max={1}
               step={0.05}
               value={opacity}
-              onChange={(e) => void handleOpacityChange(Number(e.target.value))}
+              onChange={(e) => void handleUpdatePreferences({ opacity: Number(e.target.value) })}
             />
           </label>
           <button
@@ -442,6 +856,26 @@ export function App() {
           >
             {locked ? '🔒 잠김' : '🔓 잠금'}
           </button>
+          <div className="settings-anchor" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className={showSettings ? 'active' : ''}
+              onClick={() => setShowSettings((s) => !s)}
+              title="표시 및 알림 설정"
+              aria-label="설정"
+            >
+              ⚙
+            </button>
+            {showSettings && (
+              <SettingsPopover
+                preferences={preferences}
+                notificationPermission={permission}
+                onUpdatePreferences={handleUpdatePreferences}
+                onRequestNotificationPermission={requestPermission}
+                onClose={() => setShowSettings(false)}
+              />
+            )}
+          </div>
           {userId ? (
             <button type="button" onClick={() => void signOut()}>
               로그아웃
@@ -454,13 +888,23 @@ export function App() {
         </div>
       </header>
 
+      <CalendarBar
+        calendars={calendars}
+        members={members}
+        userId={userId}
+        isCalendarVisible={(cal) => checkCalendarVisible(cal, members, userId)}
+        onToggleVisibility={handleToggleCalendarVisibility}
+        onSaveCalendar={handleSaveCalendar}
+        onDeleteCalendar={handleDeleteCalendar}
+      />
+
       <div className="weekday-header">
-        {WEEKDAYS_KO.map((label, idx) => (
+        {orderedWeekdays.map((item) => (
           <div
-            key={label}
-            className={`weekday-cell ${idx === 0 ? 'sun' : idx === 6 ? 'sat' : ''}`}
+            key={item.dow}
+            className={`weekday-cell ${item.dow === 0 ? 'sun' : item.dow === 6 ? 'sat' : ''}`}
           >
-            {label}
+            {item.label}
           </div>
         ))}
       </div>
@@ -469,6 +913,11 @@ export function App() {
         {gridCells.map((cell) => {
           const dayOccurrences = visibleEventsByDate.get(cell.dateKey) ?? [];
           const isEditing = editingDateKey === cell.dateKey;
+          const highlight = highlightByDate.get(cell.dateKey);
+          const holiday = preferences.show_holidays ? getKoreanHoliday(cell.dateKey) : null;
+          const lunar = preferences.show_lunar ? getLunarDate(cell.dateKey) : null;
+          const isRedDay = cell.dayOfWeek === 0 || Boolean(holiday);
+          const isBlueDay = !isRedDay && cell.dayOfWeek === 6;
 
           return (
             <div
@@ -477,17 +926,81 @@ export function App() {
                 'day-cell',
                 cell.isCurrentMonth ? '' : 'other-month',
                 cell.isToday ? 'today' : '',
+                highlight ? 'has-highlight' : '',
               ].join(' ')}
+              style={
+                highlight
+                  ? ({ '--cell-highlight-bg': highlight.bg_color } as React.CSSProperties)
+                  : undefined
+              }
               onDoubleClick={() => {
                 setEditingDateKey(cell.dateKey);
                 setMemoDraft('');
+                setHighlightPickerDateKey(null);
               }}
             >
-              <div className="day-number">{cell.day}</div>
+              <div className="day-cell-header">
+                <div className="day-meta">
+                  <span
+                    className={`day-number ${isRedDay ? 'sun' : isBlueDay ? 'sat' : ''}`}
+                  >
+                    {cell.day}
+                  </span>
+                  {holiday && (
+                    <span className="holiday-label" title={holiday.name}>
+                      {holiday.name}
+                    </span>
+                  )}
+                  {lunar && <span className="lunar-label">{lunar.label}</span>}
+                </div>
+                <div className="day-hover-actions" onClick={(e) => e.stopPropagation()}>
+                  <button
+                    type="button"
+                    className="cell-action-btn"
+                    title="상세 일정 추가"
+                    aria-label={`${cell.dateKey} 상세 일정 추가`}
+                    onClick={() =>
+                      setDetailModal({
+                        mode: 'create',
+                        initialDateKey: cell.dateKey,
+                      })
+                    }
+                  >
+                    +
+                  </button>
+                  <button
+                    type="button"
+                    className="cell-action-btn"
+                    title="날짜 배경색"
+                    aria-label={`${cell.dateKey} 배경색 설정`}
+                    onClick={() =>
+                      setHighlightPickerDateKey((prev) =>
+                        prev === cell.dateKey ? null : cell.dateKey
+                      )
+                    }
+                  >
+                    ◐
+                  </button>
+                </div>
+              </div>
 
               <div className="day-events">
                 {dayOccurrences.map((occ) => {
-                  const color = resolveEventColor(occ.event, calendars, '#4F8EF7', members, userId ?? 'local');
+                  const color = resolveEventColor(
+                    occ.event,
+                    calendars,
+                    '#4F8EF7',
+                    members,
+                    userId ?? 'local'
+                  );
+                  const timePrefix = formatOccurrenceTimePrefix(occ);
+                  const hasLocation = Boolean(
+                    occ.event.location ||
+                      occ.event.location_address ||
+                      occ.event.location_url ||
+                      (occ.event.location_lat !== null && occ.event.location_lng !== null)
+                  );
+
                   return (
                     <div
                       key={`${occ.event.id}-${occ.occurrenceStart}`}
@@ -496,16 +1009,51 @@ export function App() {
                     >
                       <button
                         type="button"
-                        className="event-title-btn"
+                        className="event-check-btn"
                         onClick={() => void handleToggleComplete(occ.event)}
-                        title="클릭하여 완료 토글"
+                        title="완료 토글"
+                        aria-label="완료 토글"
                       >
-                        {occ.event.title}
+                        {occ.event.is_completed ? '✓' : '○'}
                       </button>
                       <button
                         type="button"
+                        className="event-title-btn"
+                        onClick={() =>
+                          setDetailModal({
+                            mode: 'edit',
+                            initialDateKey: cell.dateKey,
+                            initialEvent: occ.event,
+                            occurrenceStart: occ.occurrenceStart,
+                            isRecurringInstance: occ.isRecurringInstance,
+                          })
+                        }
+                        title="클릭하여 상세 편집"
+                      >
+                        {timePrefix && <span className="event-time">{timePrefix}</span>}
+                        <span className="event-title-text">{occ.event.title}</span>
+                      </button>
+                      <span className="event-badges">
+                        {occ.event.rrule && <span title="반복">↻</span>}
+                        {occ.event.reminder_minutes.length > 0 && <span title="알림">🔔</span>}
+                        {hasLocation && <span title="위치">📍</span>}
+                      </span>
+                      <button
+                        type="button"
                         className="event-del-btn"
-                        onClick={() => void handleSoftDelete(occ.event)}
+                        onClick={() => {
+                          if (occ.event.rrule || occ.event.recurrence_id) {
+                            setDetailModal({
+                              mode: 'edit',
+                              initialDateKey: cell.dateKey,
+                              initialEvent: occ.event,
+                              occurrenceStart: occ.occurrenceStart,
+                              isRecurringInstance: occ.isRecurringInstance,
+                            });
+                          } else {
+                            void handleSoftDelete(occ.event);
+                          }
+                        }}
                         aria-label="삭제"
                       >
                         ×
@@ -515,8 +1063,18 @@ export function App() {
                 })}
               </div>
 
+              {highlightPickerDateKey === cell.dateKey && (
+                <DayHighlightPopover
+                  dateKey={cell.dateKey}
+                  currentColor={highlight?.bg_color ?? null}
+                  onSelectColor={(c) => void handleSelectDayHighlight(cell.dateKey, c)}
+                  onClearColor={() => void handleClearDayHighlight(cell.dateKey)}
+                  onClose={() => setHighlightPickerDateKey(null)}
+                />
+              )}
+
               {isEditing && (
-                <div className="quick-memo-popover">
+                <div className="quick-memo-popover" onClick={(e) => e.stopPropagation()}>
                   <input
                     autoFocus
                     type="text"
@@ -535,9 +1093,27 @@ export function App() {
                       onChange={(e) => setMemoColor(e.target.value)}
                       title="색상 선택"
                     />
-                    <button type="button" onClick={() => void handleSaveQuickMemo()}>
-                      저장
-                    </button>
+                    <div className="quick-memo-btns">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const draft = memoDraft;
+                          const dateKey = cell.dateKey;
+                          setEditingDateKey(null);
+                          setMemoDraft('');
+                          setDetailModal({
+                            mode: 'create',
+                            initialDateKey: dateKey,
+                            initialTitle: draft,
+                          });
+                        }}
+                      >
+                        상세...
+                      </button>
+                      <button type="button" onClick={() => void handleSaveQuickMemo()}>
+                        저장
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -546,9 +1122,42 @@ export function App() {
         })}
       </main>
 
+      {detailModal && (
+        <EventDetailModal
+          mode={detailModal.mode}
+          initialDateKey={detailModal.initialDateKey}
+          initialTitle={detailModal.initialTitle}
+          initialEvent={detailModal.initialEvent}
+          occurrenceStart={detailModal.occurrenceStart}
+          isRecurringInstance={detailModal.isRecurringInstance}
+          calendars={calendars}
+          members={members}
+          userId={userId}
+          onSave={handleSaveDetailEvent}
+          onDelete={handleDeleteDetailEvent}
+          onClose={() => setDetailModal(null)}
+        />
+      )}
+
+      <ReminderToastStack
+        toasts={activeToasts}
+        onSnooze={snoozeToast}
+        onInspect={(toast) => {
+          dismissToast(toast.key);
+          setDetailModal({
+            mode: 'edit',
+            initialDateKey: toLocalDateKey(new Date(toast.occurrenceStart)),
+            initialEvent: toast.event,
+            occurrenceStart: toast.occurrenceStart,
+            isRecurringInstance: Boolean(toast.event.rrule),
+          });
+        }}
+        onDismiss={dismissToast}
+      />
+
       {showAuthModal && (
-        <div className="modal-backdrop">
-          <div className="auth-modal">
+        <div className="modal-backdrop" onClick={() => setShowAuthModal(false)}>
+          <div className="auth-modal" onClick={(e) => e.stopPropagation()}>
             <h3>Supabase 계정 동기화</h3>
             {authError && <p className="auth-error">{authError}</p>}
             <input
@@ -606,4 +1215,5 @@ export function App() {
     </div>
   );
 }
+
 export default App;

@@ -187,6 +187,48 @@ export async function upsertPreferences(prefs: UserPreferences): Promise<void> {
   if (error) throw error;
 }
 
+export async function upsertDayHighlight(
+  highlight: CalendarDayHighlight
+): Promise<CalendarDayHighlight> {
+  if (!supabase) return highlight;
+  const payload = {
+    calendar_id: highlight.calendar_id,
+    date_key: highlight.date_key,
+    bg_color: highlight.bg_color,
+    updated_by: highlight.updated_by,
+    deleted_at: highlight.deleted_at,
+  };
+  const { data, error } = await supabase
+    .from('calendar_day_highlights')
+    .upsert(payload, { onConflict: 'calendar_id,date_key' })
+    .select()
+    .single();
+  if (error) throw error;
+  return data as CalendarDayHighlight;
+}
+
+export async function updateCalendarMemberDisplay(
+  member: Pick<
+    CalendarMember,
+    'id' | 'is_visible' | 'color_override' | 'sort_order' | 'notify_on_change'
+  >
+): Promise<CalendarMember | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from('calendar_members')
+    .update({
+      is_visible: member.is_visible,
+      color_override: member.color_override,
+      sort_order: member.sort_order,
+      notify_on_change: member.notify_on_change,
+    })
+    .eq('id', member.id)
+    .select()
+    .single();
+  if (error) throw error;
+  return data as CalendarMember;
+}
+
 export function subscribeRealtimeSync(
   userId: string,
   callbacks: {

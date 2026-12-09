@@ -1,0 +1,872 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  activeRecords,
+  buildCalendarEvent,
+  buildMapLinks,
+  buildRRule,
+  parseRRule,
+  type Calendar,
+  type CalendarEvent,
+  type CalendarMember,
+  type RRuleFreq,
+} from '@cal-widget/shared';
+
+export type EventDeleteAction =
+  | { kind: 'single'; event: CalendarEvent }
+  | { kind: 'exclude_occurrence'; masterEvent: CalendarEvent; occurrenceStart: string }
+  | { kind: 'soft_delete_series'; masterEvent: CalendarEvent }
+  | { kind: 'soft_delete_exception'; exceptionEvent: CalendarEvent };
+
+export type EventSaveAction =
+  | { kind: 'create'; event: CalendarEvent }
+  | { kind: 'update'; event: CalendarEvent }
+  | { kind: 'create_exception'; exceptionEvent: CalendarEvent };
+
+interface EventDetailModalProps {
+  mode: 'create' | 'edit';
+  initialDateKey: string;
+  initialTitle?: string;
+  initialEvent?: CalendarEvent;
+  occurrenceStart?: string;
+  isRecurringInstance?: boolean;
+  calendars: readonly Calendar[];
+  members: readonly CalendarMember[];
+  userId: string | null;
+  onSave: (action: EventSaveAction) => Promise<void> | void;
+  onDelete: (action: EventDeleteAction) => Promise<void> | void;
+  onClose: () => void;
+}
+
+const COLOR_PRESETS = ['#4F8EF7', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899'];
+const REMINDER_PRESETS: Array<{ minutes: number; label: string }> = [
+  { minutes: 0, label: '정시(0분)' },
+  { minutes: 5, label: '5분 전' },
+  { minutes: 10, label: '10분 전' },
+  { minutes: 30, label: '30분 전' },
+  { minutes: 60, label: '1시간 전' },
+  { minutes: 1440, label: '1일 전' },
+];
+const WEEKDAY_LABELS = ['일', '월', '화', '수', '목', '금', '토'];
+
+function toLocalDateTimeInput(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${y}-${m}-${day}T${hh}:${mm}`;
+}
+
+function getUserCalendarRole(
+  calendarId: string,
+  members: readonly CalendarMember[],
+  userId: string | null
+): 'owner' | 'editor' | 'viewer' {
+  if (!userId) return 'owner';
+  const match = members.find(
+    (m) => m.calendar_id === calendarId && m.user_id === userId && m.deleted_at === null
+  );
+  return match?.role ?? 'owner';
+}
+
+export function EventDetailModal({
+  mode,
+  initialDateKey,
+  initialTitle = '',
+  initialEvent,
+  occurrenceStart,
+  isRecurringInstance = false,
+  calendars,
+  members,
+  userId,
+  onSave,
+  onDelete,
+  onClose,
+}: EventDetailModalProps) {
+  const activeCalendars = useMemo(() => activeRecords(calendars), [calendars]);
+  const writableCalendars = useMemo(
+    () =>
+      activeCalendars.filter((c) => {
+        const role = getUserCalendarRole(c.id, members, userId);
+        return role === 'owner' || role === 'editor';
+      }),
+    [activeCalendars, members, userId]
+  );
+
+  const defaultCalendarId =
+    initialEvent?.calendar_id ?? writableCalendars[0]?.id ?? activeCalendars[0]?.id ?? '';
+
+  const isRecurringMaster = Boolean(
+    mode === 'edit' && initialEvent?.rrule && initialEvent.recurrence_id === null
+  );
+  const isExceptionRecord = Boolean(mode === 'edit' && initialEvent?.recurrence_id !== null);
+
+  const initialParsedRule = useMemo(
+    () => (initialEvent?.rrule ? parseRRule(initialEvent.rrule) : null),
+    [initialEvent?.rrule]
+  );
+
+  const initialOccurrenceDateKey = useMemo(() => {
+    if (occurrenceStart) {
+      if (initialEvent?.is_all_day) return occurrenceStart.slice(0, 10);
+      const d = new Date(occurrenceStart);
+      if (!Number.isNaN(d.getTime())) {
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+          d.getDate()
+        ).padStart(2, '0')}`;
+      }
+    }
+    return initialDateKey;
+  }, [occurrenceStart, initialEvent?.is_all_day, initialDateKey]);
+
+  const [calendarId, setCalendarId] = useState(defaultCalendarId);
+  const [title, setTitle] = useState(initialEvent?.title ?? initialTitle);
+  const [isAllDay, setIsAllDay] = useState(initialEvent?.is_all_day ?? true);
+  const [startDate, setStartDate] = useState(
+    initialEvent
+      ? initialEvent.is_all_day
+        ? initialEvent.start_at.slice(0, 10)
+        : initialOccurrenceDateKey
+      : initialDateKey
+  );
+  const [endDate, setEndDate] = useState(
+    initialEvent
+      ? initialEvent.is_all_day
+        ? initialEvent.end_at.slice(0, 10)
+        : initialOccurrenceDateKey
+      : initialDateKey
+  );
+  const [startDateTime, setStartDateTime] = useState(
+    initialEvent && !initialEvent.is_all_day
+      ? toLocalDateTimeInput(occurrenceStart ?? initialEvent.start_at)
+      : `${initialDateKey}T09:00`
+  );
+  const [endDateTime, setEndDateTime] = useState(() => {
+    if (initialEvent && !initialEvent.is_all_day) {
+      if (occurrenceStart) {
+        const duration = Math.max(
+          0,
+          Date.parse(initialEvent.end_at) - Date.parse(initialEvent.start_at)
+        );
+        const endIso = new Date(Date.parse(occurrenceStart) + duration).toISOString();
+        return toLocalDateTimeInput(endIso);
+      }
+      return toLocalDateTimeInput(initialEvent.end_at);
+    }
+    return `${initialDateKey}T10:00`;
+  });
+
+  const [editScope, setEditScope] = useState<'this_occurrence' | 'all_occurrences'>(
+    isRecurringMaster && isRecurringInstance ? 'this_occurrence' : 'all_occurrences'
+  );
+
+  const [freq, setFreq] = useState<'NONE' | RRuleFreq>(initialParsedRule?.freq ?? 'NONE');
+  const [interval, setInterval] = useState<number>(initialParsedRule?.interval ?? 1);
+  const [byDay, setByDay] = useState<number[]>(initialParsedRule?.byDay ?? []);
+  const [endMode, setEndMode] = useState<'never' | 'count' | 'until'>(
+    initialParsedRule?.count ? 'count' : initialParsedRule?.until ? 'until' : 'never'
+  );
+  const [count, setCount] = useState<number>(initialParsedRule?.count ?? 10);
+  const [untilDate, setUntilDate] = useState<string>(
+    initialParsedRule?.until ? initialParsedRule.until.toISOString().slice(0, 10) : initialDateKey
+  );
+
+  const [reminderMinutes, setReminderMinutes] = useState<number[]>(
+    initialEvent?.reminder_minutes ?? []
+  );
+  const [customReminderInput, setCustomReminderInput] = useState('');
+
+  const [locationQuery, setLocationQuery] = useState(() =>
+    [initialEvent?.location, initialEvent?.location_address].filter(Boolean).join(' ').trim()
+  );
+  const [showMapPreview, setShowMapPreview] = useState(false);
+  const [previewQuery, setPreviewQuery] = useState(locationQuery.trim());
+
+  const [colorOverride, setColorOverride] = useState<string | null>(
+    initialEvent?.color_override ?? null
+  );
+  const [isCompleted, setIsCompleted] = useState(initialEvent?.is_completed ?? false);
+  const [isLunar, setIsLunar] = useState(initialEvent?.is_lunar ?? false);
+  const [description, setDescription] = useState(initialEvent?.description ?? '');
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const currentRole = getUserCalendarRole(calendarId, members, userId);
+  const isReadOnly = Boolean(userId && currentRole === 'viewer');
+
+  useEffect(() => {
+    if (!showMapPreview) return;
+    const trimmed = locationQuery.trim();
+    if (!trimmed) {
+      setPreviewQuery('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setPreviewQuery(trimmed);
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [locationQuery, showMapPreview]);
+
+  const mapLinks = useMemo(
+    () =>
+      buildMapLinks({
+        location: locationQuery.trim() || null,
+        location_address: null,
+        location_lat: null,
+        location_lng: null,
+        location_url: null,
+      }),
+    [locationQuery]
+  );
+
+  const googleEmbedUrl = useMemo(() => {
+    if (!showMapPreview || !previewQuery) return null;
+    return `https://maps.google.com/maps?q=${encodeURIComponent(previewQuery)}&hl=ko&z=16&output=embed`;
+  }, [showMapPreview, previewQuery]);
+
+  const toggleReminder = (mins: number) => {
+    setReminderMinutes((prev) =>
+      prev.includes(mins)
+        ? prev.filter((m) => m !== mins)
+        : [...prev, mins].sort((a, b) => a - b)
+    );
+  };
+
+  const handleAddCustomReminder = () => {
+    const n = Number.parseInt(customReminderInput, 10);
+    if (!Number.isFinite(n) || n < 0) return;
+    if (!reminderMinutes.includes(n)) {
+      setReminderMinutes((prev) => [...prev, n].sort((a, b) => a - b));
+    }
+    setCustomReminderInput('');
+  };
+
+  const toggleByDay = (dow: number) => {
+    setByDay((prev) =>
+      prev.includes(dow) ? prev.filter((d) => d !== dow) : [...prev, dow].sort((a, b) => a - b)
+    );
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isReadOnly) return;
+    setValidationError(null);
+
+    if (!title.trim()) {
+      setValidationError('일정 제목을 입력해 주세요.');
+      return;
+    }
+    if (!calendarId) {
+      setValidationError('저장할 캘린더가 없습니다.');
+      return;
+    }
+
+    let nextStartAt: string;
+    let nextEndAt: string;
+
+    if (isAllDay) {
+      if (!startDate || !endDate || endDate < startDate) {
+        setValidationError('종료일은 시작일과 같거나 이후여야 합니다.');
+        return;
+      }
+      nextStartAt = `${startDate}T00:00:00.000Z`;
+      nextEndAt = `${endDate}T23:59:59.999Z`;
+    } else {
+      const sMs = Date.parse(startDateTime);
+      const eMs = Date.parse(endDateTime);
+      if (Number.isNaN(sMs) || Number.isNaN(eMs) || eMs < sMs) {
+        setValidationError('종료 시각은 시작 시각 이후여야 합니다.');
+        return;
+      }
+      nextStartAt = new Date(startDateTime).toISOString();
+      nextEndAt = new Date(endDateTime).toISOString();
+    }
+
+    const normalizedLocation = locationQuery.trim() || null;
+
+    const rruleDisabled =
+      isExceptionRecord || (isRecurringMaster && editScope === 'this_occurrence');
+    let nextRRule: string | null = null;
+    if (!rruleDisabled && freq !== 'NONE') {
+      nextRRule = buildRRule({
+        freq,
+        interval: Math.max(1, interval),
+        byDay: freq === 'WEEKLY' && byDay.length > 0 ? byDay : undefined,
+        count: endMode === 'count' ? Math.max(1, count) : undefined,
+        until:
+          endMode === 'until' && untilDate
+            ? new Date(`${untilDate}T23:59:59.000Z`)
+            : undefined,
+      });
+    }
+
+    const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Seoul';
+    const nowIso = new Date().toISOString();
+
+    setIsSaving(true);
+    try {
+      if (mode === 'create') {
+        const created = buildCalendarEvent({
+          id: crypto.randomUUID(),
+          calendarId,
+          userId: userId ?? 'local',
+          title: title.trim(),
+          startAt: nextStartAt,
+          endAt: nextEndAt,
+          isAllDay,
+          timezone: isAllDay ? 'UTC' : localTz,
+          description: description.trim(),
+          location: normalizedLocation,
+          locationAddress: null,
+          locationLat: null,
+          locationLng: null,
+          locationUrl: null,
+          colorOverride,
+          reminderMinutes,
+          isLunar,
+          rrule: nextRRule,
+          nowIso,
+        });
+        await onSave({ kind: 'create', event: created });
+      } else if (initialEvent) {
+        if (isRecurringMaster && editScope === 'this_occurrence' && occurrenceStart) {
+          const exceptionEvent = buildCalendarEvent({
+            id: crypto.randomUUID(),
+            calendarId: initialEvent.calendar_id,
+            userId: userId ?? initialEvent.user_id,
+            title: title.trim(),
+            startAt: nextStartAt,
+            endAt: nextEndAt,
+            isAllDay,
+            timezone: isAllDay ? 'UTC' : localTz,
+            description: description.trim(),
+            location: normalizedLocation,
+            locationAddress: null,
+            locationLat: null,
+            locationLng: null,
+            locationUrl: null,
+            colorOverride,
+            reminderMinutes,
+            isLunar,
+            rrule: null,
+            exdates: [],
+            recurrenceId: initialEvent.id,
+            originalStartAt: occurrenceStart,
+            nowIso,
+          });
+          exceptionEvent.is_completed = isCompleted;
+          await onSave({ kind: 'create_exception', exceptionEvent });
+        } else {
+          const updated: CalendarEvent = {
+            ...initialEvent,
+            title: title.trim(),
+            start_at: nextStartAt,
+            end_at: nextEndAt,
+            is_all_day: isAllDay,
+            timezone: isAllDay ? 'UTC' : localTz,
+            description: description.trim(),
+            location: normalizedLocation,
+            location_address: null,
+            location_lat: null,
+            location_lng: null,
+            location_url: null,
+            color_override: colorOverride,
+            is_completed: isCompleted,
+            reminder_minutes: reminderMinutes,
+            is_lunar: isLunar,
+            rrule: isExceptionRecord ? null : nextRRule,
+            updated_by: userId ?? initialEvent.updated_by,
+            updated_at: nowIso,
+            version: initialEvent.version + 1,
+          };
+          await onSave({ kind: 'update', event: updated });
+        }
+      }
+      onClose();
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const rruleInputsDisabled =
+    isReadOnly || isExceptionRecord || (isRecurringMaster && editScope === 'this_occurrence');
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="detail-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h3>{mode === 'create' ? '새 일정 추가' : '일정 상세 편집'}</h3>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="닫기">
+            ✕
+          </button>
+        </div>
+
+        {isReadOnly && (
+          <div className="readonly-banner">
+            읽기 전용(뷰어) 권한의 캘린더입니다. 내용을 조회만 할 수 있습니다.
+          </div>
+        )}
+
+        {isRecurringMaster && (
+          <div className="scope-box">
+            <span className="field-label">반복 일정 수정 범위</span>
+            <div className="scope-options">
+              {occurrenceStart && (
+                <label>
+                  <input
+                    type="radio"
+                    name="editScope"
+                    checked={editScope === 'this_occurrence'}
+                    onChange={() => setEditScope('this_occurrence')}
+                    disabled={isReadOnly}
+                  />
+                  이 회차만 수정
+                </label>
+              )}
+              <label>
+                <input
+                  type="radio"
+                  name="editScope"
+                  checked={editScope === 'all_occurrences'}
+                  onChange={() => setEditScope('all_occurrences')}
+                  disabled={isReadOnly}
+                />
+                모든 반복 일정 수정
+              </label>
+            </div>
+          </div>
+        )}
+
+        <form className="detail-form" onSubmit={(e) => void handleSubmit(e)}>
+          <div className="form-row">
+            <label className="field-label" htmlFor="event-title-input">
+              제목
+            </label>
+            <input
+              id="event-title-input"
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="일정 또는 메모 제목"
+              disabled={isReadOnly}
+              autoFocus
+            />
+          </div>
+
+          <div className="form-grid-2">
+            <div className="form-row">
+              <label className="field-label" htmlFor="event-calendar-select">
+                캘린더
+              </label>
+              <select
+                id="event-calendar-select"
+                value={calendarId}
+                onChange={(e) => setCalendarId(e.target.value)}
+                disabled={isReadOnly || mode === 'edit'}
+              >
+                {(mode === 'create' ? writableCalendars : activeCalendars).map((cal) => (
+                  <option key={cal.id} value={cal.id}>
+                    {cal.name}
+                  </option>
+                ))}
+              </select>
+              {mode === 'edit' && (
+                <span className="field-hint">기존 일정의 캘린더는 변경할 수 없습니다.</span>
+              )}
+            </div>
+
+            <div className="form-row checkbox-group">
+              <label className="checkbox-inline">
+                <input
+                  type="checkbox"
+                  checked={isAllDay}
+                  onChange={(e) => setIsAllDay(e.target.checked)}
+                  disabled={isReadOnly}
+                />
+                종일 일정
+              </label>
+              <label className="checkbox-inline">
+                <input
+                  type="checkbox"
+                  checked={isLunar}
+                  onChange={(e) => setIsLunar(e.target.checked)}
+                  disabled={isReadOnly}
+                />
+                음력 기준 표시
+              </label>
+              {mode === 'edit' && (
+                <label className="checkbox-inline">
+                  <input
+                    type="checkbox"
+                    checked={isCompleted}
+                    onChange={(e) => setIsCompleted(e.target.checked)}
+                    disabled={isReadOnly}
+                  />
+                  완료됨
+                </label>
+              )}
+            </div>
+          </div>
+
+          {isAllDay ? (
+            <div className="form-grid-2">
+              <div className="form-row">
+                <label className="field-label">시작일</label>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setStartDate(next);
+                    if (endDate < next) setEndDate(next);
+                  }}
+                  disabled={isReadOnly}
+                />
+              </div>
+              <div className="form-row">
+                <label className="field-label">종료일</label>
+                <input
+                  type="date"
+                  value={endDate}
+                  min={startDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  disabled={isReadOnly}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="form-grid-2">
+              <div className="form-row">
+                <label className="field-label">시작 일시</label>
+                <input
+                  type="datetime-local"
+                  value={startDateTime}
+                  onChange={(e) => setStartDateTime(e.target.value)}
+                  disabled={isReadOnly}
+                />
+              </div>
+              <div className="form-row">
+                <label className="field-label">종료 일시</label>
+                <input
+                  type="datetime-local"
+                  value={endDateTime}
+                  onChange={(e) => setEndDateTime(e.target.value)}
+                  disabled={isReadOnly}
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="form-section">
+            <span className="field-label">반복 설정</span>
+            {isExceptionRecord ? (
+              <p className="field-hint">단일 회차 예외 일정은 별도 반복 규칙을 가질 수 없습니다.</p>
+            ) : (
+              <>
+                <div className="form-grid-2">
+                  <select
+                    value={freq}
+                    onChange={(e) => setFreq(e.target.value as 'NONE' | RRuleFreq)}
+                    disabled={rruleInputsDisabled}
+                  >
+                    <option value="NONE">반복 안 함</option>
+                    <option value="DAILY">매일</option>
+                    <option value="WEEKLY">매주</option>
+                    <option value="MONTHLY">매월</option>
+                    <option value="YEARLY">매년</option>
+                  </select>
+                  {freq !== 'NONE' && (
+                    <div className="inline-input">
+                      <span>간격</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={99}
+                        value={interval}
+                        onChange={(e) => setInterval(Math.max(1, Number(e.target.value) || 1))}
+                        disabled={rruleInputsDisabled}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {freq === 'WEEKLY' && (
+                  <div className="chip-row">
+                    {WEEKDAY_LABELS.map((label, idx) => (
+                      <button
+                        key={label}
+                        type="button"
+                        className={`chip-btn ${byDay.includes(idx) ? 'active' : ''}`}
+                        onClick={() => toggleByDay(idx)}
+                        disabled={rruleInputsDisabled}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {freq !== 'NONE' && (
+                  <div className="rrule-end-row">
+                    <select
+                      value={endMode}
+                      onChange={(e) => setEndMode(e.target.value as 'never' | 'count' | 'until')}
+                      disabled={rruleInputsDisabled}
+                    >
+                      <option value="never">계속 반복</option>
+                      <option value="count">횟수 지정</option>
+                      <option value="until">종료일 지정</option>
+                    </select>
+                    {endMode === 'count' && (
+                      <div className="inline-input">
+                        <input
+                          type="number"
+                          min={1}
+                          max={365}
+                          value={count}
+                          onChange={(e) => setCount(Math.max(1, Number(e.target.value) || 1))}
+                          disabled={rruleInputsDisabled}
+                        />
+                        <span>회</span>
+                      </div>
+                    )}
+                    {endMode === 'until' && (
+                      <input
+                        type="date"
+                        value={untilDate}
+                        onChange={(e) => setUntilDate(e.target.value)}
+                        disabled={rruleInputsDisabled}
+                      />
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="form-section">
+            <span className="field-label">알림</span>
+            <div className="chip-row">
+              {REMINDER_PRESETS.map((preset) => (
+                <button
+                  key={preset.minutes}
+                  type="button"
+                  className={`chip-btn ${reminderMinutes.includes(preset.minutes) ? 'active' : ''}`}
+                  onClick={() => toggleReminder(preset.minutes)}
+                  disabled={isReadOnly}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+            <div className="inline-input">
+              <input
+                type="number"
+                min={0}
+                placeholder="직접 입력(분 전)"
+                value={customReminderInput}
+                onChange={(e) => setCustomReminderInput(e.target.value)}
+                disabled={isReadOnly}
+              />
+              <button
+                type="button"
+                onClick={handleAddCustomReminder}
+                disabled={isReadOnly || !customReminderInput}
+              >
+                추가
+              </button>
+            </div>
+          </div>
+
+          <div className="form-section">
+            <span className="field-label">위치 및 지도</span>
+            <div className="inline-input">
+              <input
+                type="text"
+                placeholder="장소명 또는 상세 주소를 한 번에 입력하세요 (예: 서울 성동구 뚝섬로 273)"
+                value={locationQuery}
+                onChange={(e) => setLocationQuery(e.target.value)}
+                disabled={isReadOnly}
+              />
+              <button
+                type="button"
+                className={showMapPreview ? 'active' : ''}
+                disabled={!locationQuery.trim()}
+                onClick={() => {
+                  const trimmed = locationQuery.trim();
+                  if (!trimmed) return;
+                  if (!showMapPreview) {
+                    setPreviewQuery(trimmed);
+                    setShowMapPreview(true);
+                  } else {
+                    setShowMapPreview(false);
+                  }
+                }}
+              >
+                {showMapPreview ? '지도 닫기' : '지도 확인'}
+              </button>
+              {mapLinks?.googleMaps && (
+                <a
+                  className="map-open-link"
+                  href={mapLinks.googleMaps}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Google 지도 ↗
+                </a>
+              )}
+            </div>
+            {googleEmbedUrl && (
+              <iframe
+                title="Google 지도 미리보기"
+                className="map-preview-frame"
+                src={googleEmbedUrl}
+                loading="lazy"
+                referrerPolicy="no-referrer-when-downgrade"
+              />
+            )}
+            {mapLinks && (
+              <div className="map-links-row">
+                {mapLinks.naverMap && (
+                  <a href={mapLinks.naverMap} target="_blank" rel="noopener noreferrer">
+                    네이버 지도
+                  </a>
+                )}
+                {mapLinks.kakaoMap && (
+                  <a href={mapLinks.kakaoMap} target="_blank" rel="noopener noreferrer">
+                    카카오맵
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="form-row">
+            <span className="field-label">색상</span>
+            <div className="color-picker-row">
+              <button
+                type="button"
+                className={`chip-btn ${colorOverride === null ? 'active' : ''}`}
+                onClick={() => setColorOverride(null)}
+                disabled={isReadOnly}
+              >
+                캘린더 기본
+              </button>
+              {COLOR_PRESETS.map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  className={`color-swatch ${colorOverride === hex ? 'selected' : ''}`}
+                  style={{ backgroundColor: hex }}
+                  onClick={() => setColorOverride(hex)}
+                  disabled={isReadOnly}
+                  aria-label={`색상 ${hex}`}
+                />
+              ))}
+              <input
+                type="color"
+                value={colorOverride ?? '#4F8EF7'}
+                onChange={(e) => setColorOverride(e.target.value)}
+                disabled={isReadOnly}
+              />
+            </div>
+          </div>
+
+          <div className="form-row">
+            <label className="field-label" htmlFor="event-desc-input">
+              메모 / 설명
+            </label>
+            <textarea
+              id="event-desc-input"
+              rows={2}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="세부 내용을 입력하세요"
+              disabled={isReadOnly}
+            />
+          </div>
+
+          {validationError && <p className="auth-error">{validationError}</p>}
+
+          <div className="modal-footer">
+            <div className="modal-footer-left">
+              {mode === 'edit' && initialEvent && !isReadOnly && (
+                <>
+                  {isRecurringMaster && occurrenceStart ? (
+                    <>
+                      <button
+                        type="button"
+                        className="danger-btn"
+                        onClick={() => {
+                          void onDelete({
+                            kind: 'exclude_occurrence',
+                            masterEvent: initialEvent,
+                            occurrenceStart,
+                          });
+                          onClose();
+                        }}
+                      >
+                        이 회차만 삭제
+                      </button>
+                      <button
+                        type="button"
+                        className="danger-btn"
+                        onClick={() => {
+                          void onDelete({
+                            kind: 'soft_delete_series',
+                            masterEvent: initialEvent,
+                          });
+                          onClose();
+                        }}
+                      >
+                        전체 반복 삭제
+                      </button>
+                    </>
+                  ) : isExceptionRecord ? (
+                    <button
+                      type="button"
+                      className="danger-btn"
+                      onClick={() => {
+                        void onDelete({
+                          kind: 'soft_delete_exception',
+                          exceptionEvent: initialEvent,
+                        });
+                        onClose();
+                      }}
+                    >
+                      이 회차 삭제
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="danger-btn"
+                      onClick={() => {
+                        void onDelete({ kind: 'single', event: initialEvent });
+                        onClose();
+                      }}
+                    >
+                      삭제
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+
+            <div className="modal-footer-right">
+              <button type="button" onClick={onClose}>
+                취소
+              </button>
+              {!isReadOnly && (
+                <button type="submit" className="primary-btn" disabled={isSaving}>
+                  {isSaving ? '저장 중...' : '저장'}
+                </button>
+              )}
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

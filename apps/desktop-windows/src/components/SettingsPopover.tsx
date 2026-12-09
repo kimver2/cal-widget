@@ -1,0 +1,107 @@
+import React from 'react';
+import type { ThemeMode, UserPreferences } from '@cal-widget/shared';
+
+interface SettingsPopoverProps {
+  preferences: UserPreferences;
+  notificationPermission: NotificationPermission | 'unsupported';
+  onUpdatePreferences: (patch: Partial<UserPreferences>) => Promise<void> | void;
+  onRequestNotificationPermission: () => Promise<unknown> | void;
+  onClose: () => void;
+}
+
+const THEME_OPTIONS: Array<{ value: ThemeMode; label: string }> = [
+  { value: 'transparent', label: '투명' },
+  { value: 'dark', label: '다크' },
+  { value: 'light', label: '라이트' },
+];
+
+export function SettingsPopover({
+  preferences,
+  notificationPermission,
+  onUpdatePreferences,
+  onRequestNotificationPermission,
+  onClose,
+}: SettingsPopoverProps) {
+  return (
+    <div className="settings-popover" onClick={(e) => e.stopPropagation()}>
+      <div className="highlight-header">
+        <span>표시 및 알림 설정</span>
+        <button type="button" className="icon-btn" onClick={onClose} aria-label="닫기">
+          ✕
+        </button>
+      </div>
+
+      <div className="settings-group">
+        <span className="field-label">테마 모드</span>
+        <div className="chip-row">
+          {THEME_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              className={`chip-btn ${preferences.theme_mode === opt.value ? 'active' : ''}`}
+              onClick={() => void onUpdatePreferences({ theme_mode: opt.value })}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="settings-group">
+        <span className="field-label">주 시작 요일</span>
+        <div className="chip-row">
+          <button
+            type="button"
+            className={`chip-btn ${preferences.first_day_of_week === 0 ? 'active' : ''}`}
+            onClick={() => void onUpdatePreferences({ first_day_of_week: 0 })}
+          >
+            일요일
+          </button>
+          <button
+            type="button"
+            className={`chip-btn ${preferences.first_day_of_week === 1 ? 'active' : ''}`}
+            onClick={() => void onUpdatePreferences({ first_day_of_week: 1 })}
+          >
+            월요일
+          </button>
+        </div>
+      </div>
+
+      <div className="settings-group">
+        <label className="checkbox-inline">
+          <input
+            type="checkbox"
+            checked={preferences.show_holidays}
+            onChange={(e) => void onUpdatePreferences({ show_holidays: e.target.checked })}
+          />
+          한국 공휴일 표시
+        </label>
+        <label className="checkbox-inline">
+          <input
+            type="checkbox"
+            checked={preferences.show_lunar}
+            onChange={(e) => void onUpdatePreferences({ show_lunar: e.target.checked })}
+          />
+          음력 날짜 표시
+        </label>
+      </div>
+
+      <div className="settings-group">
+        <span className="field-label">데스크톱 알림</span>
+        <div className="notification-status-row">
+          <span className="field-hint">
+            {notificationPermission === 'granted' && '알림 허용됨'}
+            {notificationPermission === 'denied' && '브라우저/시스템 설정에서 차단됨'}
+            {notificationPermission === 'default' && '권한 미요청'}
+            {notificationPermission === 'unsupported' && '인앱 토스트만 지원'}
+          </span>
+          {notificationPermission === 'default' && (
+            <button type="button" onClick={() => void onRequestNotificationPermission()}>
+              권한 요청
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
