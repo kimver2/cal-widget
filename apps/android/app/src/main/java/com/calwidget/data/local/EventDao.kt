@@ -1,0 +1,38 @@
+package com.calwidget.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface EventDao {
+    @Query("SELECT * FROM events WHERE deletedAt IS NULL ORDER BY startAt ASC")
+    fun observeActiveEvents(): Flow<List<EventEntity>>
+
+    @Query("SELECT * FROM events WHERE deletedAt IS NULL ORDER BY startAt ASC LIMIT :limit")
+    suspend fun getActiveEventsSnapshot(limit: Int = 20): List<EventEntity>
+
+    @Query("SELECT * FROM events WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): EventEntity?
+
+    @Query("SELECT MAX(updatedAt) FROM events")
+    suspend fun getLastUpdatedAt(): String?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: EventEntity)
+
+    @Transaction
+    suspend fun mergeDeltaLww(remoteList: List<EventEntity>) {
+        for (remote in remoteList) {
+            val local = getById(remote.id)
+            if (local == null || remote.updatedAt > local.updatedAt ||
+                (remote.updatedAt == local.updatedAt && remote.version > local.version)
+            ) {
+                upsert(remote)
+            }
+        }
+    }
+}

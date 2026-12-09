@@ -1,0 +1,252 @@
+:root {
+  --widget-opacity: 0.82;
+  color-scheme: dark;
+  font-family: 'Pretendard', 'Segoe UI', system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+}
+
+.widget-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: rgba(18, 22, 30, var(--widget-opacity));
+  backdrop-filter: blur(12px);
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f3f6fc;
+  padding: 10px 12px;
+}
+
+.widget-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 8px;
+  opacity: 0.75;
+  transition: opacity 0.2s ease;
+}
+
+.widget-shell:hover .widget-toolbar {
+  opacity: 1;
+}
+
+.month-nav,
+.widget-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.month-title {
+  font-size: 15px;
+  font-weight: 700;
+  min-width: 96px;
+  text-align: center;
+}
+
+button {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #f3f6fc;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+button.active {
+  background: rgba(79, 142, 247, 0.35);
+  border-color: rgba(79, 142, 247, 0.8);
+}
+
+.opacity-control {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.weekday-header {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.weekday-cell.sun {
+  color: #ff7b7b;
+}
+
+.weekday-cell.sat {
+  color: #7bb4ff;
+}
+
+.calendar-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  grid-template-rows: repeat(6, 1fr);
+  gap: 1px;
+  margin-top: 4px;
+}
+
+.day-cell {
+  position: relative;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.day-cell:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.day-cell.other-month {
+  opacity: 0.38;
+}
+
+.day-cell.today {
+  outline: 1.5px solid #4f8ef7;
+  background: rgba(79, 142, 247, 0.14);
+}
+
+.day-number {
+  font-size: 11px;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.day-events {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+}
+
+.event-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-left: 3px solid #4f8ef7;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  padding: 1px 4px;
+  font-size: 11px;
+}
+
+.event-pill.done .event-title-btn {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+
+.event-title-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  text-align: left;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.event-del-btn {
+  background: transparent;
+  border: none;
+  padding: 0 2px;
+  opacity: 0.6;
+}
+
+.quick-memo-popover {
+  position: absolute;
+  inset: 4px;
+  background: rgba(20, 24, 34, 0.96);
+  border: 1px solid #4f8ef7;
+  border-radius: 6px;
+  padding: 6px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.quick-memo-popover input[type='text'] {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #fff;
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-size: 11px;
+}
+
+.quick-memo-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+}
+
+.auth-modal {
+  width: 320px;
+  background: #1a202c;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.auth-modal input {
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.auth-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.auth-error {
+  color: #ff8a8a;
+  font-size: 12px;
+  margin: 0;
+}

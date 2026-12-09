@@ -1,0 +1,13 @@
+{
+  "name": "cal-widget-monorepo",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/desktop-windows"
+  ],
+  "scripts": {
+    "test": "npm run test --workspace=@cal-widget/shared",
+    "typecheck": "npm run typecheck --workspace=@cal-widget/shared && npm run typecheck --workspace=@cal-widget/desktop-windows",
+    "build:desktop-ui": "npm run build --workspace=@cal-widget/desktop-windows"
+  }
+}
