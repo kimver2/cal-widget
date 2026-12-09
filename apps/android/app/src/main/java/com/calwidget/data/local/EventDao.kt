@@ -18,11 +18,17 @@ interface EventDao {
     @Query("SELECT * FROM events WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): EventEntity?
 
+    @Query("SELECT * FROM events WHERE userId = 'local' AND deletedAt IS NULL")
+    suspend fun getLocalDraftEvents(): List<EventEntity>
+
     @Query("SELECT MAX(updatedAt) FROM events")
     suspend fun getLastUpdatedAt(): String?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: EventEntity)
+
+    @Query("DELETE FROM events")
+    suspend fun clearAll()
 
     @Transaction
     suspend fun mergeDeltaLww(remoteList: List<EventEntity>) {

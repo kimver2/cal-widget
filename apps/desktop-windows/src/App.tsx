@@ -49,7 +49,12 @@ import {
   type PendingInvitationItem,
 } from './lib/supabase.ts';
 import { compressImageFile } from './lib/imageCompression.ts';
-import { setClickThrough, setDesktopPinned, setWidgetOpacity } from './lib/tauriBridge.ts';
+import {
+  onTrayClickThroughChange,
+  setClickThrough,
+  setDesktopPinned,
+  setWidgetOpacity,
+} from './lib/tauriBridge.ts';
 import { useLocalReminders } from './hooks/useLocalReminders.ts';
 import { CalendarBar } from './components/CalendarBar.tsx';
 import { DayHighlightPopover } from './components/DayHighlightPopover.tsx';
@@ -277,6 +282,16 @@ export function App() {
   useEffect(() => {
     void setDesktopPinned(pinned);
   }, [pinned]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void onTrayClickThroughChange((nextLocked) => setLocked(nextLocked)).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
 
   useEffect(() => {
     void setClickThrough(locked);

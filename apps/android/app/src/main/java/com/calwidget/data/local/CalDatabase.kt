@@ -6,9 +6,10 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 
-@Database(entities = [EventEntity::class], version = 2, exportSchema = false)
+@Database(entities = [CalendarEntity::class, EventEntity::class], version = 3, exportSchema = false)
 @TypeConverters(CalTypeConverters::class)
 abstract class CalDatabase : RoomDatabase() {
+    abstract fun calendarDao(): CalendarDao
     abstract fun eventDao(): EventDao
 
     companion object {

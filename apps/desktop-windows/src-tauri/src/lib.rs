@@ -3,7 +3,7 @@ mod win32_desktop;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
-    Manager, WebviewWindow,
+    Emitter, Manager, WebviewWindow,
 };
 
 #[tauri::command]
@@ -51,6 +51,7 @@ pub fn run() {
                     "unlock" => {
                         if let Some(win) = app.get_webview_window("main") {
                             let _ = win32_desktop::set_click_through(&win, false);
+                            let _ = win.emit("tray:click-through-changed", false);
                         }
                     }
                     "quit" => {
