@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:label="CalWidget"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">

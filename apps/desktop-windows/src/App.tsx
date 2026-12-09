@@ -1,19 +1,24 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   activeRecords,
   buildMonthGrid,
   buildQuickMemoEvent,
-  expandEventOccurrences,
+  expandEventsWithExceptions,
   mergeDeltaRecords,
   resolveEventColor,
   type Calendar,
   type CalendarEvent,
+  type CalendarMember,
   type EventOccurrence,
   type UserPreferences,
 } from '@cal-widget/shared';
 import {
+  ensureDefaultPersonalCalendar,
+  fetchCalendarMembersDelta,
   fetchCalendarsDelta,
   fetchEventsDelta,
+  fetchEventsForCalendar,
+  fetchUserPreferences,
   signInWithEmail,
   signInWithGoogle,
   signOut,
@@ -28,19 +33,52 @@ import { setClickThrough, setDesktopPinned, setWidgetOpacity } from './lib/tauri
 const WEEKDAYS_KO = ['일', '월', '화', '수', '목', '금', '토'];
 const LOCAL_EVENTS_KEY = 'calwidget.events.v1';
 const LOCAL_CALENDARS_KEY = 'calwidget.calendars.v1';
+const LOCAL_MEMBERS_KEY = 'calwidget.members.v1';
+const LOCAL_CAL_ID_KEY = 'calwidget.localCalId.v1';
 
-const DEFAULT_CALENDAR: Calendar = {
-  id: '00000000-0000-0000-0000-000000000001',
-  user_id: 'local',
-  name: '내 일정',
-  color: '#4F8EF7',
-  is_default: true,
-  is_visible: true,
-  sort_order: 0,
-  created_at: new Date().toISOString(),
-  updated_at: new Date().toISOString(),
-  deleted_at: null,
-};
+function getOrCreateLocalCalendarId(): string {
+  try {
+    const existing = localStorage.getItem(LOCAL_CAL_ID_KEY);
+    if (existing) return existing;
+    const created = crypto.randomUUID();
+    localStorage.setItem(LOCAL_CAL_ID_KEY, created);
+    return created;
+  } catch {
+    return crypto.randomUUID();
+  }
+}
+
+function createLocalDefaultCalendar(calId = getOrCreateLocalCalendarId()): Calendar {
+  const nowIso = new Date().toISOString();
+  return {
+    id: calId,
+    user_id: 'local',
+    name: '내 일정',
+    color: '#4F8EF7',
+    kind: 'personal',
+    is_default: true,
+    is_visible: true,
+    sort_order: 0,
+    created_at: nowIso,
+    updated_at: nowIso,
+    deleted_at: null,
+  };
+}
+
+function createDefaultPreferences(userId = 'local'): UserPreferences {
+  return {
+    user_id: userId,
+    theme_mode: 'transparent',
+    accent_color: '#4F8EF7',
+    opacity: 0.82,
+    first_day_of_week: 0,
+    show_lunar: false,
+    show_holidays: true,
+    photo_retention_days: 90,
+    widget_layout: {},
+    updated_at: new Date().toISOString(),
+  };
+}
 
 function loadCached<T>(key: string, fallback: T): T {
   try {
@@ -61,11 +99,16 @@ export function App() {
 
   const [userId, setUserId] = useState<string | null>(null);
   const [calendars, setCalendars] = useState<Calendar[]>(() =>
-    loadCached<Calendar[]>(LOCAL_CALENDARS_KEY, [DEFAULT_CALENDAR])
+    loadCached<Calendar[]>(LOCAL_CALENDARS_KEY, [createLocalDefaultCalendar()])
+  );
+  const [members, setMembers] = useState<CalendarMember[]>(() =>
+    loadCached<CalendarMember[]>(LOCAL_MEMBERS_KEY, [])
   );
   const [events, setEvents] = useState<CalendarEvent[]>(() =>
     loadCached<CalendarEvent[]>(LOCAL_EVENTS_KEY, [])
   );
+  const [preferences, setPreferences] = useState<UserPreferences>(() => createDefaultPreferences());
+  const activeUserRef = useRef<string | null>(null);
 
   // Quick-memo inline editor state (double-click on a date cell)
   const [editingDateKey, setEditingDateKey] = useState<string | null>(null);
@@ -87,6 +130,10 @@ export function App() {
   }, [calendars]);
 
   useEffect(() => {
+    localStorage.setItem(LOCAL_MEMBERS_KEY, JSON.stringify(members));
+  }, [members]);
+
+  useEffect(() => {
     void setDesktopPinned(pinned);
   }, [pinned]);
 
@@ -105,17 +152,51 @@ export function App() {
     let activeChannel: ReturnType<typeof subscribeRealtimeSync> = null;
 
     const initForUser = async (uid: string) => {
+      if (activeUserRef.current === uid) return;
+      activeUserRef.current = uid;
       setUserId(uid);
+
       try {
-        const [remoteCals, remoteEvents] = await Promise.all([
+        const [remoteCals, remoteMembers, remoteEvents, remotePrefs] = await Promise.all([
           fetchCalendarsDelta(uid),
+          fetchCalendarMembersDelta(),
           fetchEventsDelta(uid),
+          fetchUserPreferences(uid),
         ]);
-        if (remoteCals.length > 0) {
-          setCalendars((prev) => mergeDeltaRecords(prev, remoteCals));
+
+        let mergedCals = remoteCals.length > 0 ? remoteCals : [];
+        if (activeRecords(mergedCals).length === 0) {
+          const ensured = await ensureDefaultPersonalCalendar(uid);
+          if (ensured) mergedCals = [ensured];
         }
-        if (remoteEvents.length > 0) {
-          setEvents((prev) => mergeDeltaRecords(prev, remoteEvents));
+
+        const primaryCal = activeRecords(mergedCals)[0];
+        const localDrafts = loadCached<CalendarEvent[]>(LOCAL_EVENTS_KEY, []).filter(
+          (ev) => ev.user_id === 'local' && ev.deleted_at === null
+        );
+        if (primaryCal && localDrafts.length > 0) {
+          const remapped = localDrafts.map((ev) => ({
+            ...ev,
+            calendar_id: primaryCal.id,
+            user_id: uid,
+            created_by: uid,
+            updated_by: uid,
+          }));
+          await Promise.all(remapped.map((ev) => upsertEvent(ev).catch(console.error)));
+          setEvents(mergeDeltaRecords(remapped, remoteEvents));
+        } else {
+          setEvents(remoteEvents);
+        }
+
+        if (mergedCals.length > 0) {
+          setCalendars(mergedCals);
+        }
+        setMembers(remoteMembers);
+        if (remotePrefs) {
+          setPreferences(remotePrefs);
+          setOpacity(remotePrefs.opacity);
+        } else {
+          setPreferences((prev) => ({ ...prev, user_id: uid }));
         }
       } catch (err) {
         console.error('Initial delta sync failed:', err);
@@ -125,9 +206,37 @@ export function App() {
         onEventChange: (remote) => setEvents((prev) => mergeDeltaRecords(prev, [remote])),
         onCalendarChange: (remote) => setCalendars((prev) => mergeDeltaRecords(prev, [remote])),
         onPreferencesChange: (prefs: UserPreferences) => {
+          setPreferences(prefs);
           setOpacity(prefs.opacity);
         },
+        onMemberChange: (remoteMember) => {
+          setMembers((prev) => mergeDeltaRecords(prev, [remoteMember]));
+          if (remoteMember.user_id !== uid) return;
+          if (remoteMember.deleted_at !== null) {
+            setEvents((prev) => prev.filter((e) => e.calendar_id !== remoteMember.calendar_id));
+            setCalendars((prev) => prev.filter((c) => c.id !== remoteMember.calendar_id));
+          } else {
+            void fetchCalendarsDelta(uid)
+              .then((cals) => setCalendars((prev) => mergeDeltaRecords(prev, cals)))
+              .catch(console.error);
+            void fetchEventsForCalendar(remoteMember.calendar_id)
+              .then((calEvents) => setEvents((prev) => mergeDeltaRecords(prev, calEvents)))
+              .catch(console.error);
+          }
+        },
       });
+    };
+
+    const resetSessionState = () => {
+      activeUserRef.current = null;
+      setUserId(null);
+      localStorage.removeItem(LOCAL_EVENTS_KEY);
+      localStorage.removeItem(LOCAL_CALENDARS_KEY);
+      localStorage.removeItem(LOCAL_MEMBERS_KEY);
+      setEvents([]);
+      setMembers([]);
+      setCalendars([createLocalDefaultCalendar()]);
+      setPreferences(createDefaultPreferences());
     };
 
     supabase.auth.getSession().then(({ data }) => {
@@ -136,11 +245,14 @@ export function App() {
       }
     });
 
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
       activeChannel?.unsubscribe();
       if (session?.user?.id) {
         void initForUser(session.user.id);
+      } else if (event === 'SIGNED_OUT') {
+        resetSessionState();
       } else {
+        activeUserRef.current = null;
         setUserId(null);
       }
     });
@@ -152,21 +264,22 @@ export function App() {
   }, []);
 
   const gridCells = useMemo(
-    () => buildMonthGrid(viewYear, viewMonth, 0),
-    [viewYear, viewMonth]
+    () => buildMonthGrid(viewYear, viewMonth, preferences.first_day_of_week),
+    [viewYear, viewMonth, preferences.first_day_of_week]
   );
 
   const visibleEventsByDate = useMemo(() => {
-    const rangeStart = new Date(`${gridCells[0].dateKey}T00:00:00.000Z`);
-    const rangeEnd = new Date(`${gridCells[gridCells.length - 1].dateKey}T23:59:59.999Z`);
+    // Pad by ±1 day so local timezone morning/evening timed events on grid boundaries are never clipped.
+    const rangeStart = new Date(Date.parse(`${gridCells[0].dateKey}T00:00:00.000Z`) - 86_400_000);
+    const rangeEnd = new Date(
+      Date.parse(`${gridCells[gridCells.length - 1].dateKey}T23:59:59.999Z`) + 86_400_000
+    );
     const map = new Map<string, EventOccurrence[]>();
 
-    for (const ev of activeRecords(events)) {
-      for (const occ of expandEventOccurrences(ev, rangeStart, rangeEnd)) {
-        const list = map.get(occ.dateKey) ?? [];
-        list.push(occ);
-        map.set(occ.dateKey, list);
-      }
+    for (const occ of expandEventsWithExceptions(events, rangeStart, rangeEnd, { useLocalDate: true })) {
+      const list = map.get(occ.dateKey) ?? [];
+      list.push(occ);
+      map.set(occ.dateKey, list);
     }
     return map;
   }, [events, gridCells]);
@@ -196,7 +309,7 @@ export function App() {
       return;
     }
 
-    const defaultCal = activeRecords(calendars)[0] ?? DEFAULT_CALENDAR;
+    const defaultCal = activeRecords(calendars)[0] ?? createLocalDefaultCalendar();
     const newEvent = buildQuickMemoEvent({
       id: crypto.randomUUID(),
       calendarId: defaultCal.id,
@@ -249,17 +362,26 @@ export function App() {
 
   const handleOpacityChange = async (nextOpacity: number) => {
     setOpacity(nextOpacity);
+    const updatedPrefs: UserPreferences = {
+      ...preferences,
+      user_id: userId ?? preferences.user_id,
+      opacity: nextOpacity,
+      widget_layout: {
+        ...preferences.widget_layout,
+        windows: {
+          x: preferences.widget_layout.windows?.x ?? 0,
+          y: preferences.widget_layout.windows?.y ?? 0,
+          width: preferences.widget_layout.windows?.width ?? 920,
+          height: preferences.widget_layout.windows?.height ?? 640,
+          locked,
+          pinnedToDesktop: pinned,
+        },
+      },
+      updated_at: new Date().toISOString(),
+    };
+    setPreferences(updatedPrefs);
     if (userId) {
-      await upsertPreferences({
-        user_id: userId,
-        theme_mode: 'transparent',
-        accent_color: '#4F8EF7',
-        opacity: nextOpacity,
-        first_day_of_week: 0,
-        show_lunar: false,
-        widget_layout: { windows: { x: 0, y: 0, width: 920, height: 640, locked, pinnedToDesktop: pinned } },
-        updated_at: new Date().toISOString(),
-      }).catch(console.error);
+      await upsertPreferences(updatedPrefs).catch(console.error);
     }
   };
 
@@ -365,7 +487,7 @@ export function App() {
 
               <div className="day-events">
                 {dayOccurrences.map((occ) => {
-                  const color = resolveEventColor(occ.event, calendars);
+                  const color = resolveEventColor(occ.event, calendars, '#4F8EF7', members, userId ?? 'local');
                   return (
                     <div
                       key={`${occ.event.id}-${occ.occurrenceStart}`}

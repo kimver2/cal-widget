@@ -1,5 +1,12 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
-import type { Calendar, CalendarEvent, UserPreferences } from '@cal-widget/shared';
+import type {
+  Calendar,
+  CalendarDayHighlight,
+  CalendarEvent,
+  CalendarMember,
+  EventAttachment,
+  UserPreferences,
+} from '@cal-widget/shared';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
@@ -40,11 +47,11 @@ export async function signOut() {
 }
 
 export async function fetchEventsDelta(
-  userId: string,
+  _userId: string,
   sinceIso?: string
 ): Promise<CalendarEvent[]> {
   if (!supabase) return [];
-  let query = supabase.from('events').select('*').eq('user_id', userId);
+  let query = supabase.from('events').select('*');
   if (sinceIso) {
     query = query.gt('updated_at', sinceIso);
   }
@@ -54,17 +61,113 @@ export async function fetchEventsDelta(
 }
 
 export async function fetchCalendarsDelta(
-  userId: string,
+  _userId: string,
   sinceIso?: string
 ): Promise<Calendar[]> {
   if (!supabase) return [];
-  let query = supabase.from('calendars').select('*').eq('user_id', userId);
+  let query = supabase.from('calendars').select('*');
   if (sinceIso) {
     query = query.gt('updated_at', sinceIso);
   }
   const { data, error } = await query.order('sort_order', { ascending: true });
   if (error) throw error;
   return (data ?? []) as Calendar[];
+}
+
+export async function upsertCalendar(calendar: Calendar): Promise<Calendar> {
+  if (!supabase) return calendar;
+  const { data, error } = await supabase
+    .from('calendars')
+    .upsert(calendar, { onConflict: 'id' })
+    .select()
+    .single();
+  if (error) throw error;
+  return data as Calendar;
+}
+
+export async function ensureDefaultPersonalCalendar(userId: string): Promise<Calendar | null> {
+  if (!supabase) return null;
+  const { data: existing, error: fetchErr } = await supabase
+    .from('calendars')
+    .select('*')
+    .is('deleted_at', null)
+    .order('sort_order', { ascending: true })
+    .limit(1);
+  if (fetchErr) throw fetchErr;
+  if (existing && existing.length > 0) {
+    return existing[0] as Calendar;
+  }
+
+  const now = new Date().toISOString();
+  const created: Calendar = {
+    id: crypto.randomUUID(),
+    user_id: userId,
+    name: '내 일정',
+    color: '#4F8EF7',
+    kind: 'personal',
+    is_default: true,
+    is_visible: true,
+    sort_order: 0,
+    created_at: now,
+    updated_at: now,
+    deleted_at: null,
+  };
+  return upsertCalendar(created);
+}
+
+export async function fetchEventsForCalendar(calendarId: string): Promise<CalendarEvent[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('events')
+    .select('*')
+    .eq('calendar_id', calendarId)
+    .order('updated_at', { ascending: true });
+  if (error) throw error;
+  return (data ?? []) as CalendarEvent[];
+}
+
+export async function fetchUserPreferences(userId: string): Promise<UserPreferences | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from('user_preferences')
+    .select('*')
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (error) throw error;
+  return (data as UserPreferences | null) ?? null;
+}
+
+export async function fetchCalendarMembersDelta(sinceIso?: string): Promise<CalendarMember[]> {
+  if (!supabase) return [];
+  let query = supabase.from('calendar_members').select('*');
+  if (sinceIso) {
+    query = query.gt('updated_at', sinceIso);
+  }
+  const { data, error } = await query.order('sort_order', { ascending: true });
+  if (error) throw error;
+  return (data ?? []) as CalendarMember[];
+}
+
+export async function fetchDayHighlightsDelta(sinceIso?: string): Promise<CalendarDayHighlight[]> {
+  if (!supabase) return [];
+  let query = supabase.from('calendar_day_highlights').select('*');
+  if (sinceIso) {
+    query = query.gt('updated_at', sinceIso);
+  }
+  const { data, error } = await query.order('updated_at', { ascending: true });
+  if (error) throw error;
+  return (data ?? []) as CalendarDayHighlight[];
+}
+
+export async function fetchAttachmentsDelta(sinceIso?: string): Promise<EventAttachment[]> {
+  if (!supabase) return [];
+  let query = supabase.from('event_attachments').select('*');
+  if (sinceIso) {
+    query = query.gt('updated_at', sinceIso);
+  }
+  const { data, error } = await query.order('updated_at', { ascending: true });
+  if (error) throw error;
+  return (data ?? []) as EventAttachment[];
 }
 
 export async function upsertEvent(event: CalendarEvent): Promise<CalendarEvent> {
@@ -90,22 +193,25 @@ export function subscribeRealtimeSync(
     onEventChange: (record: CalendarEvent) => void;
     onCalendarChange: (record: Calendar) => void;
     onPreferencesChange: (record: UserPreferences) => void;
+    onMemberChange?: (record: CalendarMember) => void;
+    onDayHighlightChange?: (record: CalendarDayHighlight) => void;
+    onAttachmentChange?: (record: EventAttachment) => void;
   }
 ): RealtimeChannel | null {
   if (!supabase) return null;
 
-  return supabase
+  let channel = supabase
     .channel(`cal-sync-${userId}`)
     .on(
       'postgres_changes',
-      { event: '*', schema: 'public', table: 'events', filter: `user_id=eq.${userId}` },
+      { event: '*', schema: 'public', table: 'events' },
       (payload) => {
         if (payload.new) callbacks.onEventChange(payload.new as CalendarEvent);
       }
     )
     .on(
       'postgres_changes',
-      { event: '*', schema: 'public', table: 'calendars', filter: `user_id=eq.${userId}` },
+      { event: '*', schema: 'public', table: 'calendars' },
       (payload) => {
         if (payload.new) callbacks.onCalendarChange(payload.new as Calendar);
       }
@@ -116,6 +222,40 @@ export function subscribeRealtimeSync(
       (payload) => {
         if (payload.new) callbacks.onPreferencesChange(payload.new as UserPreferences);
       }
-    )
-    .subscribe();
+    );
+
+  if (callbacks.onMemberChange) {
+    const cb = callbacks.onMemberChange;
+    channel = channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'calendar_members' },
+      (payload) => {
+        if (payload.new) cb(payload.new as CalendarMember);
+      }
+    );
+  }
+
+  if (callbacks.onDayHighlightChange) {
+    const cb = callbacks.onDayHighlightChange;
+    channel = channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'calendar_day_highlights' },
+      (payload) => {
+        if (payload.new) cb(payload.new as CalendarDayHighlight);
+      }
+    );
+  }
+
+  if (callbacks.onAttachmentChange) {
+    const cb = callbacks.onAttachmentChange;
+    channel = channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'event_attachments' },
+      (payload) => {
+        if (payload.new) cb(payload.new as EventAttachment);
+      }
+    );
+  }
+
+  return channel.subscribe();
 }

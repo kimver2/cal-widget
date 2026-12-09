@@ -1,3 +1,5 @@
 export * from './types.ts';
 export * from './sync.ts';
 export * from './rrule.ts';
+export * from './maps.ts';
+export * from './reminders.ts';

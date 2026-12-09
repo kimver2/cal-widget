@@ -153,7 +153,7 @@ private fun CalCompanionScreen(
                     val nowIso = Instant.now().toString()
                     val entity = EventEntity(
                         id = UUID.randomUUID().toString(),
-                        calendarId = "00000000-0000-0000-0000-000000000001",
+                        calendarId = repo.getOrCreateLocalCalendarId(),
                         userId = repo.currentUserId() ?: "local",
                         title = title,
                         startAt = "${today}T00:00:00.000Z",

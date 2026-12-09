@@ -28,11 +28,16 @@ interface EventDao {
     suspend fun mergeDeltaLww(remoteList: List<EventEntity>) {
         for (remote in remoteList) {
             val local = getById(remote.id)
-            if (local == null || remote.updatedAt > local.updatedAt ||
-                (remote.updatedAt == local.updatedAt && remote.version > local.version)
+            val remoteMillis = parseIsoMillis(remote.updatedAt)
+            val localMillis = local?.let { parseIsoMillis(it.updatedAt) } ?: Long.MIN_VALUE
+            if (local == null || remoteMillis > localMillis ||
+                (remoteMillis == localMillis && remote.version > local.version)
             ) {
                 upsert(remote)
             }
         }
     }
+
+    private fun parseIsoMillis(iso: String): Long =
+        runCatching { java.time.Instant.parse(iso).toEpochMilli() }.getOrDefault(0L)
 }

@@ -2,12 +2,22 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   activeRecords,
+  buildCalendarEvent,
+  buildMapLinks,
   buildMonthGrid,
   buildQuickMemoEvent,
+  buildRRule,
+  computeAttachmentExpiryIso,
+  computeUpcomingReminders,
   expandEventOccurrences,
+  expandEventsWithExceptions,
+  isAttachmentExpired,
   mergeDeltaRecords,
   parseRRule,
+  resolveEventColor,
   shouldApplyRemoteRecord,
+  type Calendar,
+  type CalendarMember,
 } from '../src/index.ts';
 
 describe('LWW sync & delta merge', () => {
@@ -57,6 +67,65 @@ describe('LWW sync & delta merge', () => {
     assert.equal(active.length, 1);
     assert.equal(active[0].id, 'e2');
   });
+
+  it('resolves event color only using the current user member color_override', () => {
+    const calendars: Calendar[] = [
+      {
+        id: 'c1',
+        user_id: 'u1',
+        name: '가족',
+        color: '#4F8EF7',
+        kind: 'family',
+        is_default: false,
+        is_visible: true,
+        sort_order: 0,
+        created_at: '2026-12-01T00:00:00.000Z',
+        updated_at: '2026-12-01T00:00:00.000Z',
+        deleted_at: null,
+      },
+    ];
+    const members: CalendarMember[] = [
+      {
+        id: 'm1',
+        calendar_id: 'c1',
+        user_id: 'u-other',
+        role: 'editor',
+        is_visible: true,
+        color_override: '#FF0000',
+        sort_order: 0,
+        notify_on_change: true,
+        created_at: '2026-12-01T00:00:00.000Z',
+        updated_at: '2026-12-01T00:00:00.000Z',
+        deleted_at: null,
+      },
+      {
+        id: 'm2',
+        calendar_id: 'c1',
+        user_id: 'u2',
+        role: 'editor',
+        is_visible: true,
+        color_override: '#E91E63',
+        sort_order: 0,
+        notify_on_change: true,
+        created_at: '2026-12-01T00:00:00.000Z',
+        updated_at: '2026-12-01T00:00:00.000Z',
+        deleted_at: null,
+      },
+    ];
+
+    assert.equal(
+      resolveEventColor({ color_override: null, calendar_id: 'c1' }, calendars, '#000', members, 'u2'),
+      '#E91E63'
+    );
+    assert.equal(
+      resolveEventColor({ color_override: null, calendar_id: 'c1' }, calendars, '#000', members, 'u3'),
+      '#4F8EF7'
+    );
+    assert.equal(
+      resolveEventColor({ color_override: '#10B981', calendar_id: 'c1' }, calendars, '#000', members, 'u2'),
+      '#10B981'
+    );
+  });
 });
 
 describe('Month grid & RRULE expansion', () => {
@@ -81,21 +150,220 @@ describe('Month grid & RRULE expansion', () => {
       id: 'rec-1',
       calendarId: 'c1',
       userId: 'u1',
-      dateKey: '2026-12-07', // Monday
+      dateKey: '2026-12-07',
       title: 'Standup',
     });
     base.rrule = 'FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=4';
-    base.exdates = ['2026-12-09T00:00:00.000Z']; // Exclude Wednesday Dec 9
+    base.exdates = ['2026-12-09T00:00:00.000Z'];
 
     const occ = expandEventOccurrences(
       base,
       new Date('2026-12-01T00:00:00.000Z'),
-      new Date('2026-12-31T23:59:59.000Z')
+      new Date('2026-12-31T23:59:59.999Z')
     );
 
     assert.deepEqual(
       occ.map((o) => o.dateKey),
       ['2026-12-07', '2026-12-11', '2026-12-14']
+    );
+  });
+
+  it('clamps MONTHLY Jan 31 recurrence to Feb 28 and Mar 31 without rollover', () => {
+    const jan31 = buildQuickMemoEvent({
+      id: 'm31',
+      calendarId: 'c1',
+      userId: 'u1',
+      dateKey: '2026-01-31',
+      title: '월말 정산',
+    });
+    jan31.rrule = 'FREQ=MONTHLY;COUNT=3';
+
+    const occ = expandEventOccurrences(
+      jan31,
+      new Date('2026-01-01T00:00:00.000Z'),
+      new Date('2026-04-30T23:59:59.999Z')
+    );
+    assert.deepEqual(
+      occ.map((o) => o.dateKey),
+      ['2026-01-31', '2026-02-28', '2026-03-31']
+    );
+  });
+
+  it('round-trips buildRRule and parseRRule', () => {
+    const built = buildRRule({
+      freq: 'WEEKLY',
+      interval: 2,
+      byDay: [5, 1],
+      count: 6,
+    });
+    assert.equal(built, 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;COUNT=6');
+    const reparsed = parseRRule(built);
+    assert.equal(reparsed?.freq, 'WEEKLY');
+    assert.equal(reparsed?.interval, 2);
+    assert.deepEqual(reparsed?.byDay, [1, 5]);
+    assert.equal(reparsed?.count, 6);
+  });
+
+  it('expands multi-day all-day events, applies recurrence_id exceptions, and drops orphan/cross-calendar exceptions', () => {
+    const multiDay = buildCalendarEvent({
+      id: 'trip-1',
+      calendarId: 'c1',
+      userId: 'u1',
+      title: '가족 여행',
+      startAt: '2026-12-18T00:00:00.000Z',
+      endAt: '2026-12-20T23:59:59.999Z',
+      isAllDay: true,
+    });
+
+    const multiOcc = expandEventOccurrences(
+      multiDay,
+      new Date('2026-12-01T00:00:00.000Z'),
+      new Date('2026-12-31T23:59:59.999Z')
+    );
+    assert.deepEqual(
+      multiOcc.map((o) => o.dateKey),
+      ['2026-12-18', '2026-12-19', '2026-12-20']
+    );
+
+    const recurring = buildCalendarEvent({
+      id: 'rec-parent',
+      calendarId: 'c1',
+      userId: 'u1',
+      title: '주간 회의',
+      startAt: '2026-12-07T00:00:00.000Z',
+      endAt: '2026-12-07T23:59:59.999Z',
+      isAllDay: true,
+      rrule: 'FREQ=WEEKLY;COUNT=3',
+    });
+    const override = buildCalendarEvent({
+      id: 'rec-exc-1',
+      calendarId: 'c1',
+      userId: 'u1',
+      title: '주간 회의 (장소 변경)',
+      startAt: '2026-12-14T00:00:00.000Z',
+      endAt: '2026-12-14T23:59:59.999Z',
+      isAllDay: true,
+      recurrenceId: 'rec-parent',
+      originalStartAt: '2026-12-14T00:00:00.000Z',
+    });
+    const cancelled = {
+      ...buildCalendarEvent({
+        id: 'rec-exc-2',
+        calendarId: 'c1',
+        userId: 'u1',
+        title: '취소',
+        startAt: '2026-12-21T00:00:00.000Z',
+        endAt: '2026-12-21T23:59:59.999Z',
+        isAllDay: true,
+        recurrenceId: 'rec-parent',
+        originalStartAt: '2026-12-21T00:00:00.000Z',
+      }),
+      deleted_at: '2026-12-10T00:00:00.000Z',
+    };
+
+    const merged = expandEventsWithExceptions(
+      [recurring, override, cancelled],
+      new Date('2026-12-01T00:00:00.000Z'),
+      new Date('2026-12-31T23:59:59.999Z')
+    );
+
+    assert.deepEqual(
+      merged.map((m) => ({ dateKey: m.dateKey, title: m.event.title })),
+      [
+        { dateKey: '2026-12-07', title: '주간 회의' },
+        { dateKey: '2026-12-14', title: '주간 회의 (장소 변경)' },
+      ]
+    );
+
+    const deletedParent = { ...recurring, deleted_at: '2026-12-10T00:00:00.000Z' };
+    const afterParentDeleted = expandEventsWithExceptions(
+      [deletedParent, override],
+      new Date('2026-12-01T00:00:00.000Z'),
+      new Date('2026-12-31T23:59:59.999Z')
+    );
+    assert.equal(afterParentDeleted.length, 0);
+  });
+});
+
+describe('Map links & reminders / attachment TTL', () => {
+  it('builds Google, Naver, Kakao, and geo links and rejects unsafe URL schemes / bad coords', () => {
+    const withCoords = buildMapLinks({
+      location: '서울숲',
+      location_address: '서울 성동구 뚝섬로 273',
+      location_lat: 37.5444,
+      location_lng: 127.0374,
+      location_url: 'https://maps.google.com/?q=37.5444,127.0374',
+    });
+    assert.ok(withCoords);
+    assert.ok(withCoords.googleMaps?.includes('37.5444%2C127.0374'));
+    assert.ok(withCoords.geoUri?.startsWith('geo:37.5444,127.0374'));
+    assert.ok(withCoords.naverMap?.includes('map.naver.com/p/search/'));
+    assert.ok(withCoords.kakaoMap?.includes('map.kakao.com/link/search/'));
+    assert.ok(withCoords.customUrl?.startsWith('https://'));
+
+    const unsafe = buildMapLinks({
+      location: null,
+      location_address: null,
+      location_lat: 999,
+      location_lng: 127,
+      location_url: 'javascript:alert(1)',
+    });
+    assert.equal(unsafe, null);
+  });
+
+  it('computes upcoming reminders for timed and all-day events and attachment expiry', () => {
+    const timed = buildCalendarEvent({
+      id: 'rem-1',
+      calendarId: 'c1',
+      userId: 'u1',
+      title: '소아과 예약',
+      startAt: '2026-12-09T10:00:00.000Z',
+      endAt: '2026-12-09T11:00:00.000Z',
+      reminderMinutes: [30, 10, 10, -5],
+    });
+
+    const reminders = computeUpcomingReminders(
+      [timed],
+      new Date('2026-12-09T09:20:00.000Z'),
+      new Date('2026-12-09T09:55:00.000Z')
+    );
+    assert.deepEqual(
+      reminders.map((r) => ({ mins: r.reminderMinutes, triggerAt: r.triggerAt })),
+      [
+        { mins: 30, triggerAt: '2026-12-09T09:30:00.000Z' },
+        { mins: 10, triggerAt: '2026-12-09T09:50:00.000Z' },
+      ]
+    );
+
+    const allDay = buildCalendarEvent({
+      id: 'rem-allday',
+      calendarId: 'c1',
+      userId: 'u1',
+      title: '예방접종',
+      startAt: '2026-12-10T00:00:00.000Z',
+      endAt: '2026-12-10T23:59:59.999Z',
+      isAllDay: true,
+      reminderMinutes: [15],
+    });
+    const expectedTrigger = new Date(2026, 11, 10, 8, 45, 0, 0);
+    const allDayReminders = computeUpcomingReminders(
+      [allDay],
+      new Date(expectedTrigger.getTime() - 60_000),
+      new Date(expectedTrigger.getTime() + 60_000),
+      { allDayDefaultHour: 9 }
+    );
+    assert.equal(allDayReminders.length, 1);
+    assert.equal(allDayReminders[0].triggerAt, expectedTrigger.toISOString());
+
+    const exp = computeAttachmentExpiryIso(90, new Date('2026-12-01T00:00:00.000Z'));
+    assert.equal(exp, '2027-03-01T00:00:00.000Z');
+    assert.equal(computeAttachmentExpiryIso(0), null);
+    assert.equal(
+      isAttachmentExpired(
+        { expires_at: '2026-12-08T00:00:00.000Z', deleted_at: null },
+        new Date('2026-12-09T00:00:00.000Z')
+      ),
+      true
     );
   });
 });

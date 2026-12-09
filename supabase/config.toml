@@ -11,3 +11,9 @@ major_version = 15
 
 [realtime]
 enabled = true
+
+[functions.push-sync-notify]
+verify_jwt = false
+
+[functions.cleanup-expired-attachments]
+verify_jwt = false

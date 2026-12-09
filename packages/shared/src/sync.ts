@@ -1,6 +1,13 @@
-import type { Calendar, CalendarEvent } from './types.ts';
+import type { Calendar, CalendarEvent, CalendarMember } from './types.ts';
 
-export const SYNC_TABLES = ['calendars', 'events', 'user_preferences'] as const;
+export const SYNC_TABLES = [
+  'calendars',
+  'calendar_members',
+  'events',
+  'calendar_day_highlights',
+  'event_attachments',
+  'user_preferences',
+] as const;
 export type SyncTable = (typeof SYNC_TABLES)[number];
 
 export interface SyncableRecord {
@@ -86,16 +93,84 @@ export function buildQuickMemoEvent(params: {
     title: params.title.trim(),
     description: params.description ?? '',
     location: null,
+    location_address: null,
+    location_lat: null,
+    location_lng: null,
+    location_url: null,
     start_at: startAt,
     end_at: endAt,
     is_all_day: true,
     timezone: params.timezone ?? 'UTC',
     color_override: params.colorOverride ?? null,
     is_completed: false,
+    reminder_minutes: [],
+    is_lunar: false,
     rrule: null,
     exdates: [],
     recurrence_id: null,
     original_start_at: null,
+    created_by: params.userId,
+    updated_by: params.userId,
+    version: 1,
+    created_at: now,
+    updated_at: now,
+    deleted_at: null,
+  };
+}
+
+/**
+ * Creates a full-spec CalendarEvent payload supporting timed/all-day, location, reminders, and recurrence.
+ */
+export function buildCalendarEvent(params: {
+  id: string;
+  calendarId: string;
+  userId: string;
+  title: string;
+  startAt: string;
+  endAt: string;
+  isAllDay?: boolean;
+  timezone?: string;
+  description?: string;
+  location?: string | null;
+  locationAddress?: string | null;
+  locationLat?: number | null;
+  locationLng?: number | null;
+  locationUrl?: string | null;
+  colorOverride?: string | null;
+  reminderMinutes?: number[];
+  isLunar?: boolean;
+  rrule?: string | null;
+  exdates?: string[];
+  recurrenceId?: string | null;
+  originalStartAt?: string | null;
+  nowIso?: string;
+}): CalendarEvent {
+  const now = params.nowIso ?? new Date().toISOString();
+  return {
+    id: params.id,
+    calendar_id: params.calendarId,
+    user_id: params.userId,
+    title: params.title.trim(),
+    description: params.description ?? '',
+    location: params.location ?? null,
+    location_address: params.locationAddress ?? null,
+    location_lat: params.locationLat ?? null,
+    location_lng: params.locationLng ?? null,
+    location_url: params.locationUrl ?? null,
+    start_at: params.startAt,
+    end_at: params.endAt,
+    is_all_day: params.isAllDay ?? false,
+    timezone: params.timezone ?? 'UTC',
+    color_override: params.colorOverride ?? null,
+    is_completed: false,
+    reminder_minutes: params.reminderMinutes ?? [],
+    is_lunar: params.isLunar ?? false,
+    rrule: params.rrule ?? null,
+    exdates: params.exdates ?? [],
+    recurrence_id: params.recurrenceId ?? null,
+    original_start_at: params.originalStartAt ?? null,
+    created_by: params.userId,
+    updated_by: params.userId,
     version: 1,
     created_at: now,
     updated_at: now,
@@ -106,9 +181,21 @@ export function buildQuickMemoEvent(params: {
 export function resolveEventColor(
   event: Pick<CalendarEvent, 'color_override' | 'calendar_id'>,
   calendars: readonly Calendar[],
-  fallbackColor = '#4F8EF7'
+  fallbackColor = '#4F8EF7',
+  members?: readonly CalendarMember[],
+  currentUserId?: string
 ): string {
   if (event.color_override) return event.color_override;
+  if (currentUserId && members) {
+    const memberOverride = members.find(
+      (m) =>
+        m.calendar_id === event.calendar_id &&
+        m.user_id === currentUserId &&
+        m.deleted_at === null &&
+        m.color_override
+    )?.color_override;
+    if (memberOverride) return memberOverride;
+  }
   const cal = calendars.find((c) => c.id === event.calendar_id);
   return cal?.color ?? fallbackColor;
 }

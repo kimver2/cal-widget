@@ -4,8 +4,10 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.TypeConverters
 
-@Database(entities = [EventEntity::class], version = 1, exportSchema = false)
+@Database(entities = [EventEntity::class], version = 2, exportSchema = false)
+@TypeConverters(CalTypeConverters::class)
 abstract class CalDatabase : RoomDatabase() {
     abstract fun eventDao(): EventDao
 
@@ -19,7 +21,7 @@ abstract class CalDatabase : RoomDatabase() {
                     context.applicationContext,
                     CalDatabase::class.java,
                     "cal_widget.db"
-                ).build().also { INSTANCE = it }
+                ).fallbackToDestructiveMigration().build().also { INSTANCE = it }
             }
         }
     }

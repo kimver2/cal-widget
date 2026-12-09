@@ -92,46 +92,49 @@
 
 ### 동기화 프로토콜 설계
 1. **실시간 수신 (Windows & 포그라운드 Android)**
-   - Supabase Realtime 채널(`postgres_changes`)을 `user_id` 필터로 구독.
+   - Supabase Realtime 채널(`postgres_changes`)을 구독(RLS로 본인 캘린더 + 공유받은 가족/공유 캘린더 변경 사항 모두 수신).
    - 변경 이벤트(`INSERT`, `UPDATE`) 수신 시 로컬 캐시 업데이트 후 UI 즉시 리렌더링.
 2. **백그라운드 수신 (Android 위젯)**
-   - DB 변경 발생 → PostgreSQL Trigger/Webhook → `push-sync-notify` Edge Function 호출 → 사용자의 Android `device_tokens`로 **FCM Silent Data Message** 전송.
+   - DB 변경 발생 → PostgreSQL Trigger/Webhook → `push-sync-notify` Edge Function 호출 → 해당 `calendar_id`의 활성 멤버(`notify_on_change = true`)들의 Android `device_tokens`로 **FCM Silent Data Message** 팬아웃 전송.
    - Android `FirebaseMessagingService`가 깨어나 `updated_at > last_synced_at` 조건으로 델타 동기화 수행 후 `GlanceAppWidget.updateAll()` 호출.
    - 보조 안전망으로 `WorkManager`가 30분 주기(또는 네트워크 복구 시) 델타 동기화 실행.
-3. **소프트 삭제 & 충돌 해결**
+3. **소프트 삭제, 충돌 해결 & 사진 TTL 정리**
    - 물리 삭제(`DELETE`) 대신 `deleted_at` 타임스탬프를 기록(Tombstone)하여 오프라인 기기도 삭제 내역을 동기화할 수 있게 함.
    - 동시 수정 시 `version` 증가 및 서버 기준 `updated_at`을 이용한 **Last-Write-Wins (LWW)** 적용.
+   - 사진 첨부는 비공개 Supabase Storage(`calendar-media`)에 압축 저장하고, `event_attachments.expires_at` 만료 시 `cleanup-expired-attachments` Edge Function이 스토리지 객체 삭제 + DB Tombstone 처리.
 
 ---
 
 ## 4. 공통 DB 스키마 개요
 
-상세 DDL은 [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql)에 정의되어 있습니다.
+상세 DDL은 [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql) 및 [`supabase/migrations/0003_sharing_media_location_reminders.sql`](supabase/migrations/0003_sharing_media_location_reminders.sql)에 정의되어 있습니다.
 
-- **`calendars`**: 사용자별 캘린더 그룹 (이름, 기본 색상, 표시 여부, 정렬 순서, `updated_at`, `deleted_at`)
+- **`profiles`**: 공유 멤버 표시 및 작성자 이름/아바타 조회용 사용자 프로필 (`auth.users` 가입 시 트리거 자동 생성)
+- **`calendars`**: 개인(`personal`), 가족(`family`), 공유(`shared`) 캘린더 그룹 (`kind`, 이름, 기본 색상, 표시 여부, 정렬 순서, `updated_at`, `deleted_at`)
+- **`calendar_members`**: 캘린더별 공유 멤버십 및 멤버 개인 표시 설정 (`role`: `owner` | `editor` | `viewer`, `is_visible`, `color_override`, `sort_order`, `notify_on_change`)
+- **`calendar_invitations`**: 이메일 또는 초대 링크 토큰 기반 캘린더 공유 초대 (`accept_calendar_invitation` RPC로 수락)
 - **`events`**: 일정 및 날짜별 메모
-  - 시간/종일 여부(`start_at`, `end_at`, `is_all_day`, `timezone`)
-  - 색상 오버라이드(`color_override`)
+  - 시간/종일 여부(`start_at`, `end_at`, `is_all_day`, `timezone`), 음력 여부(`is_lunar`)
+  - 위치 정보(`location`, `location_address`, `location_lat`, `location_lng`, `location_url`) 및 알림(`reminder_minutes`)
+  - 색상 오버라이드(`color_override`), 작성/수정자(`created_by`, `updated_by`)
   - 반복 일정: RFC 5545 `rrule` 문자열 + 제외 날짜(`exdates`) + 단일 회차 수정 예외(`recurrence_id`, `original_start_at`)
   - 동기화 메타: `version`, `created_at`, `updated_at`, `deleted_at`
-- **`user_preferences`**: 공통 테마 및 위젯 설정
-  - `theme_mode` (`dark` | `light` | `transparent`), `accent_color`, `opacity`, `first_day_of_week`, `show_lunar`(음력 표시), `widget_layout` (JSONB)
+- **`calendar_day_highlights`**: DesktopCal 스타일 날짜 칸 배경색 동기화 (`calendar_id`, `date_key`, `bg_color`)
+- **`event_attachments`**: 비공개 Supabase Storage(`calendar-media`) 사진(`expires_at` 자동 만료) 및 Google Photos/Drive 링크 첨부
+- **`user_preferences`**: 공통 테마 및 위젯 설정 (`theme_mode`, `accent_color`, `opacity`, `first_day_of_week`, `show_lunar`, `show_holidays`, `photo_retention_days`, `widget_layout`)
 - **`device_tokens`**: Android FCM 푸시 알림용 디바이스 토큰 관리
 
 ---
 
-## 5. 구현 전 사용자 확인 필요 사항 (Decision Points)
+## 5. 확정된 설계 결정 사항 (Confirmed Decisions)
 
-본격적인 구현에 앞서 아래 4가지 핵심 선택 사항에 대한 확정이 필요합니다:
-
-1. **백엔드 / DB 선택**
-   - **추천안**: **Supabase** (PostgreSQL + Realtime + Edge Functions + FCM)
-   - **대안**: Firebase Firestore (Android 오프라인 동기화 SDK가 기본 제공되나 관계형/반복 일정 쿼리 및 상시 연결 비용 불리)
-2. **Windows 위젯 프레임워크 선택**
-   - **추천안**: **Tauri v2 (Rust + React/TypeScript)** (저메모리 상주 + Win32 API 제어 + 공유 타입)
-   - **대안**: C# / WPF (.NET 8) (네이티브 Win32 제어는 가장 직관적이나 TS 코드 공유 불가)
-3. **일정/메모 데이터 모델 범위**
-   - DesktopCal처럼 **"날짜 칸에 바로 쓰는 간단한 메모"** 위주인지, Google Calendar처럼 **"시간 단위 일정 + 알림 + 반복(RRULE)"**까지 풀 스펙으로 지원할지 여부
-   - **추천안**: 공통 `events` 테이블에 `is_all_day = true`인 메모와 시간 지정 일정을 통합 관리 (초기 UI는 날짜별 빠른 메모 중심으로 단순화, 이후 확장 가능)
-4. **인증(Auth) 방식**
-   - **추천안**: 이메일/비밀번호 + Google OAuth (Supabase Auth) — Windows와 Android 간 계정 연동이 가장 간편함.
+1. **백엔드 / DB**: **Supabase** (PostgreSQL + RLS + Realtime + Storage + Edge Functions + FCM)
+2. **Windows 위젯 프레임워크**: **Tauri v2 (Rust + React/TypeScript)**
+3. **일정/메모 기능 범위**: **풀 스펙 캘린더** (시간 단위 일정, 반복 `RRULE` + 단일 회차 예외, 알림 `reminder_minutes`, 음력/공휴일 기반, DesktopCal 날짜 칸 배경색 `calendar_day_highlights`, 위치/지도 앱 바로 열기)
+4. **인증(Auth) 방식**: **이메일/비밀번호 + Google OAuth** (Supabase Auth)
+5. **공유 및 미디어**: **개인/가족/공유 캘린더 분리**(`calendars.kind`, `profiles`, `calendar_members`, `calendar_invitations`), `owner`/`editor`/`viewer` 권한, 사진/Google Photos·Drive 첨부(`event_attachments` + 비공개 Supabase Storage + `expires_at` 자동 만료 정리)
+6. **구현 우선순위**:
+   - **Phase 1**: 스키마·공유 로직·개발 환경 정비
+   - **Phase 2**: 데스크톱 풀 스펙 UI + 로컬 알림
+   - **Phase 3**: Supabase 실시간 공유 동기화 + 사진/링크 첨부
+   - **Phase 4**: Windows Tauri 패키징 & Android 홈 위젯/FCM 완성

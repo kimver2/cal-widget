@@ -24,8 +24,9 @@ data class DeviceTokenPayload(
     @SerialName("device_name") val deviceName: String? = null,
 )
 
-class SupabaseSyncRepository(context: Context) {
+class SupabaseSyncRepository(private val context: Context) {
     private val dao = CalDatabase.getInstance(context).eventDao()
+    private val prefs = context.getSharedPreferences("calwidget_sync", Context.MODE_PRIVATE)
 
     val client: SupabaseClient? = if (
         BuildConfig.SUPABASE_URL.isNotBlank() && BuildConfig.SUPABASE_ANON_KEY.isNotBlank()
@@ -63,15 +64,23 @@ class SupabaseSyncRepository(context: Context) {
         )
     }
 
+    fun getOrCreateLocalCalendarId(): String {
+        val existing = prefs.getString("local_calendar_id", null)
+        if (!existing.isNullOrBlank()) return existing
+        val created = java.util.UUID.randomUUID().toString()
+        prefs.edit().putString("local_calendar_id", created).apply()
+        return created
+    }
+
     suspend fun syncDelta() {
         val c = client ?: return
-        val uid = currentUserId() ?: return
+        c.auth.awaitInitialization()
+        if (currentUserId() == null) return
         val lastUpdated = dao.getLastUpdatedAt()
 
         val remoteEvents = c.postgrest["events"].select {
-            filter {
-                eq("user_id", uid)
-                if (lastUpdated != null) {
+            if (lastUpdated != null) {
+                filter {
                     gt("updated_at", lastUpdated)
                 }
             }
@@ -83,7 +92,10 @@ class SupabaseSyncRepository(context: Context) {
     suspend fun upsertLocalAndPush(event: EventEntity) {
         dao.upsert(event)
         val c = client ?: return
+        c.auth.awaitInitialization()
         if (currentUserId() == null) return
-        c.postgrest["events"].upsert(event)
+        runCatching {
+            c.postgrest["events"].upsert(event)
+        }
     }
 }
