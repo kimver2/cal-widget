@@ -3,9 +3,12 @@ import {
   activeRecords,
   buildMonthGrid,
   buildQuickMemoEvent,
+  classifyAttachmentUrl,
+  computeAttachmentExpiryIso,
   expandEventsWithExceptions,
   getKoreanHoliday,
   getLunarDate,
+  isAttachmentExpired,
   mergeDeltaRecords,
   resolveEventColor,
   shouldApplyRemoteRecord,
@@ -14,29 +17,38 @@ import {
   type CalendarDayHighlight,
   type CalendarEvent,
   type CalendarMember,
+  type EventAttachment,
   type EventOccurrence,
   type UserPreferences,
 } from '@cal-widget/shared';
 import {
+  createAttachmentSignedUrl,
+  createLinkAttachment,
   ensureDefaultPersonalCalendar,
+  fetchAttachmentsDelta,
   fetchCalendarMembersDelta,
   fetchCalendarsDelta,
   fetchDayHighlightsDelta,
   fetchEventsDelta,
   fetchEventsForCalendar,
   fetchUserPreferences,
+  listMyPendingInvitations,
   signInWithEmail,
   signInWithGoogle,
   signOut,
   signUpWithEmail,
+  softDeleteEventAttachment,
   subscribeRealtimeSync,
   supabase,
   updateCalendarMemberDisplay,
+  uploadEventPhotoAttachment,
   upsertCalendar,
   upsertDayHighlight,
   upsertEvent,
   upsertPreferences,
+  type PendingInvitationItem,
 } from './lib/supabase.ts';
+import { compressImageFile } from './lib/imageCompression.ts';
 import { setClickThrough, setDesktopPinned, setWidgetOpacity } from './lib/tauriBridge.ts';
 import { useLocalReminders } from './hooks/useLocalReminders.ts';
 import { CalendarBar } from './components/CalendarBar.tsx';
@@ -46,14 +58,17 @@ import {
   type EventDeleteAction,
   type EventSaveAction,
 } from './components/EventDetailModal.tsx';
+import { JoinCalendarModal } from './components/JoinCalendarModal.tsx';
 import { ReminderToastStack } from './components/ReminderToastStack.tsx';
 import { SettingsPopover } from './components/SettingsPopover.tsx';
+import { ShareCalendarModal } from './components/ShareCalendarModal.tsx';
 
 const WEEKDAYS_KO = ['일', '월', '화', '수', '목', '금', '토'];
 const LOCAL_EVENTS_KEY = 'calwidget.events.v1';
 const LOCAL_CALENDARS_KEY = 'calwidget.calendars.v1';
 const LOCAL_MEMBERS_KEY = 'calwidget.members.v1';
 const LOCAL_HIGHLIGHTS_KEY = 'calwidget.highlights.v1';
+const LOCAL_ATTACHMENTS_KEY = 'calwidget.attachments.v1';
 const LOCAL_PREFS_KEY = 'calwidget.preferences.v1';
 const LOCAL_CAL_ID_KEY = 'calwidget.localCalId.v1';
 
@@ -191,11 +206,17 @@ export function App() {
   const [dayHighlights, setDayHighlights] = useState<CalendarDayHighlight[]>(() =>
     loadCached<CalendarDayHighlight[]>(LOCAL_HIGHLIGHTS_KEY, [])
   );
+  const [attachments, setAttachments] = useState<EventAttachment[]>(() =>
+    loadCached<EventAttachment[]>(LOCAL_ATTACHMENTS_KEY, [])
+  );
+  const [pendingInvitations, setPendingInvitations] = useState<PendingInvitationItem[]>([]);
   const [preferences, setPreferences] = useState<UserPreferences>(() =>
     loadCached<UserPreferences>(LOCAL_PREFS_KEY, createDefaultPreferences())
   );
   const [opacity, setOpacity] = useState(() => preferences.opacity);
   const activeUserRef = useRef<string | null>(null);
+  const signedUrlCacheRef = useRef<Map<string, { url: string; expiresAtMs: number }>>(new Map());
+  const localPhotoUrlMapRef = useRef<Map<string, string>>(new Map());
 
   // Quick-memo inline editor state (double-click on a date cell)
   const [editingDateKey, setEditingDateKey] = useState<string | null>(null);
@@ -206,6 +227,9 @@ export function App() {
   const [detailModal, setDetailModal] = useState<DetailModalState | null>(null);
   const [highlightPickerDateKey, setHighlightPickerDateKey] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [shareTargetCalendar, setShareTargetCalendar] = useState<Calendar | null>(null);
+  const [showJoinModal, setShowJoinModal] = useState(false);
+  const [initialInviteToken, setInitialInviteToken] = useState('');
 
   // Auth modal state
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -228,6 +252,23 @@ export function App() {
   useEffect(() => {
     localStorage.setItem(LOCAL_HIGHLIGHTS_KEY, JSON.stringify(dayHighlights));
   }, [dayHighlights]);
+
+  useEffect(() => {
+    localStorage.setItem(LOCAL_ATTACHMENTS_KEY, JSON.stringify(attachments));
+  }, [attachments]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const invite = params.get('invite')?.trim();
+    if (invite) {
+      setInitialInviteToken(invite);
+      setShowJoinModal(true);
+      params.delete('invite');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  }, []);
 
   useEffect(() => {
     localStorage.setItem(LOCAL_PREFS_KEY, JSON.stringify(preferences));
@@ -257,14 +298,23 @@ export function App() {
       setUserId(uid);
 
       try {
-        const [remoteCals, remoteMembers, remoteEvents, remoteHighlights, remotePrefs] =
-          await Promise.all([
-            fetchCalendarsDelta(uid),
-            fetchCalendarMembersDelta(),
-            fetchEventsDelta(uid),
-            fetchDayHighlightsDelta(),
-            fetchUserPreferences(uid),
-          ]);
+        const [
+          remoteCals,
+          remoteMembers,
+          remoteEvents,
+          remoteHighlights,
+          remoteAttachments,
+          remotePrefs,
+          pendingInvites,
+        ] = await Promise.all([
+          fetchCalendarsDelta(uid),
+          fetchCalendarMembersDelta(),
+          fetchEventsDelta(uid),
+          fetchDayHighlightsDelta(),
+          fetchAttachmentsDelta(),
+          fetchUserPreferences(uid),
+          listMyPendingInvitations().catch(() => []),
+        ]);
 
         let mergedCals = remoteCals.length > 0 ? remoteCals : [];
         if (activeRecords(mergedCals).length === 0) {
@@ -311,6 +361,8 @@ export function App() {
           setCalendars(mergedCals);
         }
         setMembers(remoteMembers);
+        setAttachments(remoteAttachments);
+        setPendingInvitations(pendingInvites);
         if (remotePrefs) {
           setPreferences(remotePrefs);
           setOpacity(remotePrefs.opacity);
@@ -331,6 +383,9 @@ export function App() {
         onDayHighlightChange: (remoteHighlight) => {
           setDayHighlights((prev) => mergeDayHighlights(prev, [remoteHighlight]));
         },
+        onAttachmentChange: (remoteAttachment) => {
+          setAttachments((prev) => mergeDeltaRecords(prev, [remoteAttachment]));
+        },
         onMemberChange: (remoteMember) => {
           setMembers((prev) => mergeDeltaRecords(prev, [remoteMember]));
           if (remoteMember.user_id !== uid) return;
@@ -339,6 +394,9 @@ export function App() {
             setCalendars((prev) => prev.filter((c) => c.id !== remoteMember.calendar_id));
             setDayHighlights((prev) =>
               prev.filter((h) => h.calendar_id !== remoteMember.calendar_id)
+            );
+            setAttachments((prev) =>
+              prev.filter((a) => a.calendar_id !== remoteMember.calendar_id)
             );
           } else {
             void fetchCalendarsDelta(uid)
@@ -349,6 +407,9 @@ export function App() {
               .catch(console.error);
             void fetchDayHighlightsDelta()
               .then((hls) => setDayHighlights((prev) => mergeDayHighlights(prev, hls)))
+              .catch(console.error);
+            void fetchAttachmentsDelta()
+              .then((atts) => setAttachments((prev) => mergeDeltaRecords(prev, atts)))
               .catch(console.error);
           }
         },
@@ -362,10 +423,18 @@ export function App() {
       localStorage.removeItem(LOCAL_CALENDARS_KEY);
       localStorage.removeItem(LOCAL_MEMBERS_KEY);
       localStorage.removeItem(LOCAL_HIGHLIGHTS_KEY);
+      localStorage.removeItem(LOCAL_ATTACHMENTS_KEY);
       localStorage.removeItem(LOCAL_PREFS_KEY);
+      signedUrlCacheRef.current.clear();
+      for (const objUrl of localPhotoUrlMapRef.current.values()) {
+        URL.revokeObjectURL(objUrl);
+      }
+      localPhotoUrlMapRef.current.clear();
       setEvents([]);
       setMembers([]);
       setDayHighlights([]);
+      setAttachments([]);
+      setPendingInvitations([]);
       const defaultPrefs = createDefaultPreferences();
       setCalendars([createLocalDefaultCalendar()]);
       setPreferences(defaultPrefs);
@@ -390,7 +459,30 @@ export function App() {
       }
     });
 
-    return () => {
+    const handleJoinedCalendar = async (calendarId: string) => {
+    if (!userId) return;
+    try {
+      const [cals, mbs, evs, hls, atts, pending] = await Promise.all([
+        fetchCalendarsDelta(userId),
+        fetchCalendarMembersDelta(),
+        fetchEventsForCalendar(calendarId),
+        fetchDayHighlightsDelta(),
+        fetchAttachmentsDelta(),
+        listMyPendingInvitations().catch(() => []),
+      ]);
+      setCalendars((prev) => mergeDeltaRecords(prev, cals));
+      setMembers((prev) => mergeDeltaRecords(prev, mbs));
+      setEvents((prev) => mergeDeltaRecords(prev, evs));
+      setDayHighlights((prev) => mergeDayHighlights(prev, hls));
+      setAttachments((prev) => mergeDeltaRecords(prev, atts));
+      setPendingInvitations(pending);
+      setInitialInviteToken('');
+    } catch (err) {
+      console.error('Failed to refresh joined calendar:', err);
+    }
+  };
+
+  return () => {
       activeChannel?.unsubscribe();
       authListener.subscription.unsubscribe();
     };
@@ -408,7 +500,30 @@ export function App() {
 
   const primaryWritableCalendar = useMemo(() => {
     const active = activeRecords(calendars);
-    return (
+    const handleJoinedCalendar = async (calendarId: string) => {
+    if (!userId) return;
+    try {
+      const [cals, mbs, evs, hls, atts, pending] = await Promise.all([
+        fetchCalendarsDelta(userId),
+        fetchCalendarMembersDelta(),
+        fetchEventsForCalendar(calendarId),
+        fetchDayHighlightsDelta(),
+        fetchAttachmentsDelta(),
+        listMyPendingInvitations().catch(() => []),
+      ]);
+      setCalendars((prev) => mergeDeltaRecords(prev, cals));
+      setMembers((prev) => mergeDeltaRecords(prev, mbs));
+      setEvents((prev) => mergeDeltaRecords(prev, evs));
+      setDayHighlights((prev) => mergeDayHighlights(prev, hls));
+      setAttachments((prev) => mergeDeltaRecords(prev, atts));
+      setPendingInvitations(pending);
+      setInitialInviteToken('');
+    } catch (err) {
+      console.error('Failed to refresh joined calendar:', err);
+    }
+  };
+
+  return (
       active.find((c) => visibleCalendarIds.has(c.id) && canWriteCalendar(c, members, userId)) ??
       active.find((c) => canWriteCalendar(c, members, userId)) ??
       active[0] ??
@@ -555,15 +670,151 @@ export function App() {
     }
   };
 
+  const activeAttachmentEventIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const att of attachments) {
+      if (!isAttachmentExpired(att)) {
+        ids.add(att.event_id);
+      }
+    }
+    return ids;
+  }, [attachments]);
+
+  const handleAddPhotoAttachment = useCallback(
+    async (event: CalendarEvent, file: File) => {
+      const compressed = await compressImageFile(file);
+      if (userId) {
+        const uploaded = await uploadEventPhotoAttachment({
+          calendarId: event.calendar_id,
+          eventId: event.id,
+          uploadedBy: userId,
+          blob: compressed.blob,
+          mimeType: compressed.mimeType,
+          extension: compressed.extension,
+          title: file.name,
+          retentionDays: preferences.photo_retention_days,
+        });
+        setAttachments((prev) => mergeDeltaRecords(prev, [uploaded]));
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const id = crypto.randomUUID();
+      const localObjUrl = URL.createObjectURL(compressed.blob);
+      localPhotoUrlMapRef.current.set(id, localObjUrl);
+      const localAtt: EventAttachment = {
+        id,
+        event_id: event.id,
+        calendar_id: event.calendar_id,
+        uploaded_by: 'local',
+        kind: 'photo',
+        storage_path: null,
+        external_url: null,
+        title: file.name,
+        mime_type: compressed.mimeType,
+        file_size_bytes: compressed.sizeBytes,
+        expires_at: computeAttachmentExpiryIso(preferences.photo_retention_days),
+        created_at: nowIso,
+        updated_at: nowIso,
+        deleted_at: null,
+      };
+      setAttachments((prev) => mergeDeltaRecords(prev, [localAtt]));
+    },
+    [userId, preferences.photo_retention_days]
+  );
+
+  const handleAddLinkAttachment = useCallback(
+    async (event: CalendarEvent, url: string, title?: string) => {
+      if (userId) {
+        const created = await createLinkAttachment({
+          calendarId: event.calendar_id,
+          eventId: event.id,
+          uploadedBy: userId,
+          url,
+          title,
+        });
+        setAttachments((prev) => mergeDeltaRecords(prev, [created]));
+        return;
+      }
+
+      const classified = classifyAttachmentUrl(url);
+      if (!classified) {
+        throw new Error('유효한 http:// 또는 https:// 링크만 추가할 수 있습니다.');
+      }
+      const nowIso = new Date().toISOString();
+      const localAtt: EventAttachment = {
+        id: crypto.randomUUID(),
+        event_id: event.id,
+        calendar_id: event.calendar_id,
+        uploaded_by: 'local',
+        kind: classified.kind,
+        storage_path: null,
+        external_url: classified.url,
+        title: title?.trim() || classified.url,
+        mime_type: null,
+        file_size_bytes: null,
+        expires_at: null,
+        created_at: nowIso,
+        updated_at: nowIso,
+        deleted_at: null,
+      };
+      setAttachments((prev) => mergeDeltaRecords(prev, [localAtt]));
+    },
+    [userId]
+  );
+
+  const handleDeleteAttachment = useCallback(
+    async (attachment: EventAttachment) => {
+      const localUrl = localPhotoUrlMapRef.current.get(attachment.id);
+      if (localUrl) {
+        URL.revokeObjectURL(localUrl);
+        localPhotoUrlMapRef.current.delete(attachment.id);
+      }
+      const deleted = await softDeleteEventAttachment(attachment);
+      setAttachments((prev) => mergeDeltaRecords(prev, [deleted]));
+    },
+    []
+  );
+
+  const resolvePhotoUrl = useCallback(async (attachment: EventAttachment): Promise<string | null> => {
+    const localUrl = localPhotoUrlMapRef.current.get(attachment.id);
+    if (localUrl) return localUrl;
+    if (!attachment.storage_path) return null;
+
+    const cached = signedUrlCacheRef.current.get(attachment.storage_path);
+    if (cached && cached.expiresAtMs > Date.now() + 60_000) {
+      return cached.url;
+    }
+
+    const signed = await createAttachmentSignedUrl(attachment.storage_path, 3600);
+    if (signed) {
+      signedUrlCacheRef.current.set(attachment.storage_path, {
+        url: signed,
+        expiresAtMs: Date.now() + 3600 * 1000,
+      });
+    }
+    return signed;
+  }, []);
+
   const handleSaveDetailEvent = async (action: EventSaveAction) => {
-    const target = action.kind === 'create_exception' ? action.exceptionEvent : action.event;
+    let target = action.kind === 'create_exception' ? action.exceptionEvent : action.event;
     setEvents((prev) => mergeDeltaRecords(prev, [target]));
     if (userId) {
       try {
         const saved = await upsertEvent(target);
+        target = saved;
         setEvents((prev) => mergeDeltaRecords(prev, [saved]));
       } catch (err) {
         console.error('Failed to save event:', err);
+      }
+    }
+
+    if (action.kind !== 'update' && action.pendingAttachments) {
+      for (const file of action.pendingAttachments.files) {
+        await handleAddPhotoAttachment(target, file).catch(console.error);
+      }
+      for (const lnk of action.pendingAttachments.links) {
+        await handleAddLinkAttachment(target, lnk.url, lnk.title).catch(console.error);
       }
     }
   };
@@ -782,6 +1033,29 @@ export function App() {
     }
   };
 
+  const handleJoinedCalendar = async (calendarId: string) => {
+    if (!userId) return;
+    try {
+      const [cals, mbs, evs, hls, atts, pending] = await Promise.all([
+        fetchCalendarsDelta(userId),
+        fetchCalendarMembersDelta(),
+        fetchEventsForCalendar(calendarId),
+        fetchDayHighlightsDelta(),
+        fetchAttachmentsDelta(),
+        listMyPendingInvitations().catch(() => []),
+      ]);
+      setCalendars((prev) => mergeDeltaRecords(prev, cals));
+      setMembers((prev) => mergeDeltaRecords(prev, mbs));
+      setEvents((prev) => mergeDeltaRecords(prev, evs));
+      setDayHighlights((prev) => mergeDayHighlights(prev, hls));
+      setAttachments((prev) => mergeDeltaRecords(prev, atts));
+      setPendingInvitations(pending);
+      setInitialInviteToken('');
+    } catch (err) {
+      console.error('Failed to refresh joined calendar:', err);
+    }
+  };
+
   return (
     <div
       className="widget-shell"
@@ -892,10 +1166,13 @@ export function App() {
         calendars={calendars}
         members={members}
         userId={userId}
+        pendingInviteCount={pendingInvitations.length}
         isCalendarVisible={(cal) => checkCalendarVisible(cal, members, userId)}
         onToggleVisibility={handleToggleCalendarVisibility}
         onSaveCalendar={handleSaveCalendar}
         onDeleteCalendar={handleDeleteCalendar}
+        onOpenShareModal={(cal) => setShareTargetCalendar(cal)}
+        onOpenJoinModal={() => setShowJoinModal(true)}
       />
 
       <div className="weekday-header">
@@ -919,7 +1196,30 @@ export function App() {
           const isRedDay = cell.dayOfWeek === 0 || Boolean(holiday);
           const isBlueDay = !isRedDay && cell.dayOfWeek === 6;
 
-          return (
+          const handleJoinedCalendar = async (calendarId: string) => {
+    if (!userId) return;
+    try {
+      const [cals, mbs, evs, hls, atts, pending] = await Promise.all([
+        fetchCalendarsDelta(userId),
+        fetchCalendarMembersDelta(),
+        fetchEventsForCalendar(calendarId),
+        fetchDayHighlightsDelta(),
+        fetchAttachmentsDelta(),
+        listMyPendingInvitations().catch(() => []),
+      ]);
+      setCalendars((prev) => mergeDeltaRecords(prev, cals));
+      setMembers((prev) => mergeDeltaRecords(prev, mbs));
+      setEvents((prev) => mergeDeltaRecords(prev, evs));
+      setDayHighlights((prev) => mergeDayHighlights(prev, hls));
+      setAttachments((prev) => mergeDeltaRecords(prev, atts));
+      setPendingInvitations(pending);
+      setInitialInviteToken('');
+    } catch (err) {
+      console.error('Failed to refresh joined calendar:', err);
+    }
+  };
+
+  return (
             <div
               key={cell.dateKey}
               className={[
@@ -1001,7 +1301,30 @@ export function App() {
                       (occ.event.location_lat !== null && occ.event.location_lng !== null)
                   );
 
-                  return (
+                  const handleJoinedCalendar = async (calendarId: string) => {
+    if (!userId) return;
+    try {
+      const [cals, mbs, evs, hls, atts, pending] = await Promise.all([
+        fetchCalendarsDelta(userId),
+        fetchCalendarMembersDelta(),
+        fetchEventsForCalendar(calendarId),
+        fetchDayHighlightsDelta(),
+        fetchAttachmentsDelta(),
+        listMyPendingInvitations().catch(() => []),
+      ]);
+      setCalendars((prev) => mergeDeltaRecords(prev, cals));
+      setMembers((prev) => mergeDeltaRecords(prev, mbs));
+      setEvents((prev) => mergeDeltaRecords(prev, evs));
+      setDayHighlights((prev) => mergeDayHighlights(prev, hls));
+      setAttachments((prev) => mergeDeltaRecords(prev, atts));
+      setPendingInvitations(pending);
+      setInitialInviteToken('');
+    } catch (err) {
+      console.error('Failed to refresh joined calendar:', err);
+    }
+  };
+
+  return (
                     <div
                       key={`${occ.event.id}-${occ.occurrenceStart}`}
                       className={`event-pill ${occ.event.is_completed ? 'done' : ''}`}
@@ -1037,6 +1360,9 @@ export function App() {
                         {occ.event.rrule && <span title="반복">↻</span>}
                         {occ.event.reminder_minutes.length > 0 && <span title="알림">🔔</span>}
                         {hasLocation && <span title="위치">📍</span>}
+                        {activeAttachmentEventIds.has(occ.event.id) && (
+                          <span title="첨부파일">📎</span>
+                        )}
                       </span>
                       <button
                         type="button"
@@ -1132,10 +1458,38 @@ export function App() {
           isRecurringInstance={detailModal.isRecurringInstance}
           calendars={calendars}
           members={members}
+          attachments={attachments}
+          photoRetentionDays={preferences.photo_retention_days}
           userId={userId}
+          resolvePhotoUrl={resolvePhotoUrl}
+          onAddPhotoAttachment={handleAddPhotoAttachment}
+          onAddLinkAttachment={handleAddLinkAttachment}
+          onDeleteAttachment={handleDeleteAttachment}
           onSave={handleSaveDetailEvent}
           onDelete={handleDeleteDetailEvent}
           onClose={() => setDetailModal(null)}
+        />
+      )}
+
+      {shareTargetCalendar && (
+        <ShareCalendarModal
+          calendar={shareTargetCalendar}
+          members={members}
+          userId={userId}
+          onMemberUpdated={(updated) => setMembers((prev) => mergeDeltaRecords(prev, [updated]))}
+          onOpenAuthModal={() => setShowAuthModal(true)}
+          onClose={() => setShareTargetCalendar(null)}
+        />
+      )}
+
+      {showJoinModal && (
+        <JoinCalendarModal
+          userId={userId}
+          pendingInvitations={pendingInvitations}
+          initialTokenInput={initialInviteToken}
+          onJoinedCalendar={handleJoinedCalendar}
+          onOpenAuthModal={() => setShowAuthModal(true)}
+          onClose={() => setShowJoinModal(false)}
         />
       )}
 

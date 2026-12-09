@@ -5,12 +5,15 @@ import {
   buildCalendarEvent,
   buildMapLinks,
   buildMonthGrid,
+  buildPhotoStoragePath,
   buildQuickMemoEvent,
   buildRRule,
+  classifyAttachmentUrl,
   computeAttachmentExpiryIso,
   computeUpcomingReminders,
   expandEventOccurrences,
   expandEventsWithExceptions,
+  extractInviteToken,
   getKoreanHoliday,
   getLunarDate,
   isAttachmentExpired,
@@ -392,5 +395,41 @@ describe('Korean lunar date & holidays', () => {
     assert.equal(getKoreanHoliday('2026-09-25')?.name, '추석');
     assert.equal(getKoreanHoliday('2026-03-01')?.name, '삼일절');
     assert.equal(getKoreanHoliday('2026-12-09'), null);
+  });
+});
+
+describe('Attachments & invitation helpers', () => {
+  it('classifies Google Photos, Drive, and external links while rejecting unsafe schemes', () => {
+    assert.equal(
+      classifyAttachmentUrl('https://photos.google.com/share/abc')?.kind,
+      'google_photos_link'
+    );
+    assert.equal(
+      classifyAttachmentUrl('https://drive.google.com/file/d/123/view')?.kind,
+      'google_drive_link'
+    );
+    assert.equal(
+      classifyAttachmentUrl('https://example.com/receipt.pdf')?.kind,
+      'external_link'
+    );
+    assert.equal(classifyAttachmentUrl('javascript:alert(1)'), null);
+    assert.equal(classifyAttachmentUrl('data:text/html,hi'), null);
+  });
+
+  it('builds calendar-scoped photo storage paths and rejects invalid UUIDs', () => {
+    const calId = '11111111-1111-4111-8111-111111111111';
+    const evId = '22222222-2222-4222-8222-222222222222';
+    const attId = '33333333-3333-4333-8333-333333333333';
+    assert.equal(
+      buildPhotoStoragePath(calId, evId, attId, 'webp'),
+      `${calId}/${evId}/${attId}.webp`
+    );
+    assert.throws(() => buildPhotoStoragePath('not-a-uuid', evId, attId));
+  });
+
+  it('extracts invite tokens from URLs or raw token strings', () => {
+    assert.equal(extractInviteToken('https://cal.app/?invite=abc123def'), 'abc123def');
+    assert.equal(extractInviteToken('  rawtoken999  '), 'rawtoken999');
+    assert.equal(extractInviteToken('   '), null);
   });
 });

@@ -10,10 +10,13 @@ interface CalendarBarProps {
   calendars: readonly Calendar[];
   members: readonly CalendarMember[];
   userId: string | null;
+  pendingInviteCount: number;
   isCalendarVisible: (cal: Calendar) => boolean;
   onToggleVisibility: (cal: Calendar) => Promise<void> | void;
   onSaveCalendar: (calendar: Calendar, isNew: boolean) => Promise<void> | void;
   onDeleteCalendar: (calendar: Calendar) => Promise<void> | void;
+  onOpenShareModal: (cal: Calendar) => void;
+  onOpenJoinModal: () => void;
 }
 
 const KIND_LABELS: Record<CalendarKind, string> = {
@@ -28,10 +31,13 @@ export function CalendarBar({
   calendars,
   members,
   userId,
+  pendingInviteCount,
   isCalendarVisible,
   onToggleVisibility,
   onSaveCalendar,
   onDeleteCalendar,
+  onOpenShareModal,
+  onOpenJoinModal,
 }: CalendarBarProps) {
   const activeCalendars = useMemo(() => activeRecords(calendars), [calendars]);
   const [editingCalendar, setEditingCalendar] = useState<Calendar | null>(null);
@@ -137,6 +143,15 @@ export function CalendarBar({
                   )}
                   {role === 'viewer' && <span className="cal-badge">읽기</span>}
                 </button>
+                <button
+                  type="button"
+                  className="cal-edit-btn"
+                  onClick={() => onOpenShareModal(cal)}
+                  aria-label={`${cal.name} 공유 및 멤버`}
+                  title="공유 및 멤버 관리"
+                >
+                  👥
+                </button>
                 {role === 'owner' && (
                   <button
                     type="button"
@@ -152,9 +167,14 @@ export function CalendarBar({
             );
           })}
         </div>
-        <button type="button" className="cal-add-btn" onClick={openCreateModal}>
-          + 캘린더
-        </button>
+        <div className="cal-bar-actions">
+          <button type="button" className="cal-add-btn" onClick={onOpenJoinModal}>
+            📩 초대{pendingInviteCount > 0 ? ` (${pendingInviteCount})` : ''}
+          </button>
+          <button type="button" className="cal-add-btn" onClick={openCreateModal}>
+            + 캘린더
+          </button>
+        </div>
       </div>
 
       {(isCreating || editingCalendar) && (

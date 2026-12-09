@@ -1,12 +1,29 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
-import type {
-  Calendar,
-  CalendarDayHighlight,
-  CalendarEvent,
-  CalendarMember,
-  EventAttachment,
-  UserPreferences,
+import {
+  buildPhotoStoragePath,
+  classifyAttachmentUrl,
+  computeAttachmentExpiryIso,
+  type Calendar,
+  type CalendarDayHighlight,
+  type CalendarEvent,
+  type CalendarInvitation,
+  type CalendarMember,
+  type CalendarRole,
+  type EventAttachment,
+  type Profile,
+  type UserPreferences,
 } from '@cal-widget/shared';
+
+export interface PendingInvitationItem {
+  id: string;
+  calendar_id: string;
+  calendar_name: string;
+  calendar_kind: string;
+  inviter_name: string;
+  role: Exclude<CalendarRole, 'owner'>;
+  invite_token: string;
+  expires_at: string;
+}
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
@@ -227,6 +244,231 @@ export async function updateCalendarMemberDisplay(
     .single();
   if (error) throw error;
   return data as CalendarMember;
+}
+
+export async function fetchProfilesByIds(userIds: readonly string[]): Promise<Profile[]> {
+  if (!supabase || userIds.length === 0) return [];
+  const uniqueIds = Array.from(new Set(userIds));
+  const { data, error } = await supabase.from('profiles').select('*').in('id', uniqueIds);
+  if (error) throw error;
+  return (data ?? []) as Profile[];
+}
+
+export async function updateCalendarMemberRoleOrStatus(params: {
+  memberId: string;
+  role?: CalendarRole;
+  deletedAt?: string | null;
+}): Promise<CalendarMember | null> {
+  if (!supabase) return null;
+  const patch: Partial<Pick<CalendarMember, 'role' | 'deleted_at'>> = {};
+  if (params.role !== undefined) patch.role = params.role;
+  if (params.deletedAt !== undefined) patch.deleted_at = params.deletedAt;
+
+  const { data, error } = await supabase
+    .from('calendar_members')
+    .update(patch)
+    .eq('id', params.memberId)
+    .select()
+    .single();
+  if (error) throw error;
+  return data as CalendarMember;
+}
+
+export async function fetchCalendarInvitations(calendarId: string): Promise<CalendarInvitation[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('calendar_invitations')
+    .select('*')
+    .eq('calendar_id', calendarId)
+    .is('revoked_at', null)
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as CalendarInvitation[];
+}
+
+export async function createCalendarInvitation(params: {
+  calendarId: string;
+  invitedBy: string;
+  role: Exclude<CalendarRole, 'owner'>;
+  invitedEmail?: string | null;
+  maxUses?: number;
+  expiresInDays?: number;
+}): Promise<CalendarInvitation> {
+  if (!supabase) throw new Error('Supabase 환경 변수가 설정되지 않았습니다.');
+  const expiresAt = new Date(
+    Date.now() + (params.expiresInDays ?? 7) * 86_400_000
+  ).toISOString();
+  const cleanEmail = params.invitedEmail?.trim().toLowerCase() || null;
+
+  const { data, error } = await supabase
+    .from('calendar_invitations')
+    .insert({
+      calendar_id: params.calendarId,
+      invited_by: params.invitedBy,
+      invited_email: cleanEmail,
+      role: params.role,
+      max_uses: Math.max(1, params.maxUses ?? 1),
+      expires_at: expiresAt,
+    })
+    .select()
+    .single();
+  if (error) throw error;
+  return data as CalendarInvitation;
+}
+
+export async function revokeCalendarInvitation(invitationId: string): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase
+    .from('calendar_invitations')
+    .update({ revoked_at: new Date().toISOString() })
+    .eq('id', invitationId);
+  if (error) throw error;
+}
+
+export async function listMyPendingInvitations(): Promise<PendingInvitationItem[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase.rpc('list_my_pending_invitations');
+  if (error) throw error;
+  return (data ?? []) as PendingInvitationItem[];
+}
+
+export async function acceptCalendarInvitation(token: string): Promise<string> {
+  if (!supabase) throw new Error('Supabase 환경 변수가 설정되지 않았습니다.');
+  const { data, error } = await supabase.rpc('accept_calendar_invitation', { p_token: token });
+  if (error) throw error;
+  return data as string;
+}
+
+export async function uploadEventPhotoAttachment(params: {
+  calendarId: string;
+  eventId: string;
+  uploadedBy: string;
+  blob: Blob;
+  mimeType: string;
+  extension: 'webp' | 'jpg';
+  title: string;
+  retentionDays: number;
+}): Promise<EventAttachment> {
+  if (!supabase) throw new Error('Supabase 환경 변수가 설정되지 않았습니다.');
+  const attachmentId = crypto.randomUUID();
+  const storagePath = buildPhotoStoragePath(
+    params.calendarId,
+    params.eventId,
+    attachmentId,
+    params.extension
+  );
+
+  const { error: uploadError } = await supabase.storage
+    .from('calendar-media')
+    .upload(storagePath, params.blob, {
+      contentType: params.mimeType,
+      upsert: false,
+    });
+  if (uploadError) throw uploadError;
+
+  const expiresAt = computeAttachmentExpiryIso(params.retentionDays);
+  const { data, error: insertError } = await supabase
+    .from('event_attachments')
+    .insert({
+      id: attachmentId,
+      event_id: params.eventId,
+      calendar_id: params.calendarId,
+      uploaded_by: params.uploadedBy,
+      kind: 'photo',
+      storage_path: storagePath,
+      external_url: null,
+      title: params.title,
+      mime_type: params.mimeType,
+      file_size_bytes: params.blob.size,
+      expires_at: expiresAt,
+      deleted_at: null,
+    })
+    .select()
+    .single();
+
+  if (insertError) {
+    // DB 메타데이터 저장 실패 시 업로드된 스토리지 객체를 롤백 삭제합니다.
+    await supabase.storage.from('calendar-media').remove([storagePath]).catch(() => {});
+    throw insertError;
+  }
+
+  return data as EventAttachment;
+}
+
+export async function createLinkAttachment(params: {
+  calendarId: string;
+  eventId: string;
+  uploadedBy: string;
+  url: string;
+  title?: string | null;
+}): Promise<EventAttachment> {
+  if (!supabase) throw new Error('Supabase 환경 변수가 설정되지 않았습니다.');
+  const classified = classifyAttachmentUrl(params.url);
+  if (!classified) {
+    throw new Error('유효한 http:// 또는 https:// 링크만 첨부할 수 있습니다.');
+  }
+
+  const { data, error } = await supabase
+    .from('event_attachments')
+    .insert({
+      id: crypto.randomUUID(),
+      event_id: params.eventId,
+      calendar_id: params.calendarId,
+      uploaded_by: params.uploadedBy,
+      kind: classified.kind,
+      storage_path: null,
+      external_url: classified.url,
+      title: params.title?.trim() || classified.url,
+      mime_type: null,
+      file_size_bytes: null,
+      expires_at: null,
+      deleted_at: null,
+    })
+    .select()
+    .single();
+  if (error) throw error;
+  return data as EventAttachment;
+}
+
+export async function softDeleteEventAttachment(
+  attachment: EventAttachment
+): Promise<EventAttachment> {
+  const nowIso = new Date().toISOString();
+  const fallback: EventAttachment = {
+    ...attachment,
+    deleted_at: nowIso,
+    updated_at: nowIso,
+  };
+  if (!supabase) return fallback;
+
+  const { data, error } = await supabase
+    .from('event_attachments')
+    .update({ deleted_at: nowIso })
+    .eq('id', attachment.id)
+    .select()
+    .single();
+  if (error) throw error;
+
+  if (attachment.kind === 'photo' && attachment.storage_path) {
+    await supabase.storage
+      .from('calendar-media')
+      .remove([attachment.storage_path])
+      .catch(() => {});
+  }
+
+  return data as EventAttachment;
+}
+
+export async function createAttachmentSignedUrl(
+  storagePath: string,
+  expiresInSec = 3600
+): Promise<string | null> {
+  if (!supabase || !storagePath) return null;
+  const { data, error } = await supabase.storage
+    .from('calendar-media')
+    .createSignedUrl(storagePath, expiresInSec);
+  if (error) return null;
+  return data?.signedUrl ?? null;
 }
 
 export function subscribeRealtimeSync(

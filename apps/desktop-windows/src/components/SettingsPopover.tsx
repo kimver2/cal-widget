@@ -87,6 +87,30 @@ export function SettingsPopover({
       </div>
 
       <div className="settings-group">
+        <span className="field-label">사진 첨부 보관 기간</span>
+        <div className="chip-row">
+          {(
+            [
+              { days: 30, label: '30일' },
+              { days: 90, label: '90일' },
+              { days: 180, label: '180일' },
+              { days: 365, label: '365일' },
+              { days: 0, label: '영구' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.days}
+              type="button"
+              className={`chip-btn ${preferences.photo_retention_days === opt.days ? 'active' : ''}`}
+              onClick={() => void onUpdatePreferences({ photo_retention_days: opt.days })}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="settings-group">
         <span className="field-label">데스크톱 알림</span>
         <div className="notification-status-row">
           <span className="field-hint">

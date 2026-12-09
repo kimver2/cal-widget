@@ -4,11 +4,15 @@ import {
   buildCalendarEvent,
   buildMapLinks,
   buildRRule,
+  classifyAttachmentUrl,
+  isAttachmentExpired,
   parseRRule,
   type Calendar,
   type CalendarEvent,
   type CalendarMember,
+  type EventAttachment,
   type RRuleFreq,
+  type UserPreferences,
 } from '@cal-widget/shared';
 
 export type EventDeleteAction =
@@ -17,10 +21,19 @@ export type EventDeleteAction =
   | { kind: 'soft_delete_series'; masterEvent: CalendarEvent }
   | { kind: 'soft_delete_exception'; exceptionEvent: CalendarEvent };
 
+export interface PendingAttachmentsPayload {
+  files: File[];
+  links: Array<{ url: string; title: string }>;
+}
+
 export type EventSaveAction =
-  | { kind: 'create'; event: CalendarEvent }
+  | { kind: 'create'; event: CalendarEvent; pendingAttachments?: PendingAttachmentsPayload }
   | { kind: 'update'; event: CalendarEvent }
-  | { kind: 'create_exception'; exceptionEvent: CalendarEvent };
+  | {
+      kind: 'create_exception';
+      exceptionEvent: CalendarEvent;
+      pendingAttachments?: PendingAttachmentsPayload;
+    };
 
 interface EventDetailModalProps {
   mode: 'create' | 'edit';
@@ -31,7 +44,13 @@ interface EventDetailModalProps {
   isRecurringInstance?: boolean;
   calendars: readonly Calendar[];
   members: readonly CalendarMember[];
+  attachments: readonly EventAttachment[];
+  photoRetentionDays: UserPreferences['photo_retention_days'];
   userId: string | null;
+  resolvePhotoUrl: (attachment: EventAttachment) => Promise<string | null>;
+  onAddPhotoAttachment: (event: CalendarEvent, file: File) => Promise<void>;
+  onAddLinkAttachment: (event: CalendarEvent, url: string, title?: string) => Promise<void>;
+  onDeleteAttachment: (attachment: EventAttachment) => Promise<void>;
   onSave: (action: EventSaveAction) => Promise<void> | void;
   onDelete: (action: EventDeleteAction) => Promise<void> | void;
   onClose: () => void;
@@ -80,7 +99,13 @@ export function EventDetailModal({
   isRecurringInstance = false,
   calendars,
   members,
+  attachments,
+  photoRetentionDays,
   userId,
+  resolvePhotoUrl,
+  onAddPhotoAttachment,
+  onAddLinkAttachment,
+  onDeleteAttachment,
   onSave,
   onDelete,
   onClose,
@@ -192,6 +217,48 @@ export function EventDetailModal({
   const [description, setDescription] = useState(initialEvent?.description ?? '');
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [pendingLinks, setPendingLinks] = useState<Array<{ url: string; title: string }>>([]);
+  const [linkUrlInput, setLinkUrlInput] = useState('');
+  const [linkTitleInput, setLinkTitleInput] = useState('');
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
+  const [resolvedPhotoUrls, setResolvedPhotoUrls] = useState<Record<string, string>>({});
+
+  const visibleAttachments = useMemo(
+    () =>
+      initialEvent
+        ? attachments.filter(
+            (a) => a.event_id === initialEvent.id && !isAttachmentExpired(a)
+          )
+        : [],
+    [attachments, initialEvent]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const photos = visibleAttachments.filter((a) => a.kind === 'photo');
+    if (photos.length === 0) return;
+
+    void Promise.all(
+      photos.map(async (att) => {
+        const url = await resolvePhotoUrl(att);
+        return [att.id, url] as const;
+      })
+    ).then((entries) => {
+      if (cancelled) return;
+      const next: Record<string, string> = {};
+      for (const [id, url] of entries) {
+        if (url) next[id] = url;
+      }
+      setResolvedPhotoUrls((prev) => ({ ...prev, ...next }));
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [visibleAttachments, resolvePhotoUrl]);
 
   const currentRole = getUserCalendarRole(calendarId, members, userId);
   const isReadOnly = Boolean(userId && currentRole === 'viewer');
@@ -329,7 +396,14 @@ export function EventDetailModal({
           rrule: nextRRule,
           nowIso,
         });
-        await onSave({ kind: 'create', event: created });
+        await onSave({
+          kind: 'create',
+          event: created,
+          pendingAttachments:
+            pendingFiles.length > 0 || pendingLinks.length > 0
+              ? { files: pendingFiles, links: pendingLinks }
+              : undefined,
+        });
       } else if (initialEvent) {
         if (isRecurringMaster && editScope === 'this_occurrence' && occurrenceStart) {
           const exceptionEvent = buildCalendarEvent({
@@ -357,7 +431,14 @@ export function EventDetailModal({
             nowIso,
           });
           exceptionEvent.is_completed = isCompleted;
-          await onSave({ kind: 'create_exception', exceptionEvent });
+          await onSave({
+            kind: 'create_exception',
+            exceptionEvent,
+            pendingAttachments:
+              pendingFiles.length > 0 || pendingLinks.length > 0
+                ? { files: pendingFiles, links: pendingLinks }
+                : undefined,
+          });
         } else {
           const updated: CalendarEvent = {
             ...initialEvent,
@@ -772,6 +853,209 @@ export function EventDetailModal({
                 disabled={isReadOnly}
               />
             </div>
+          </div>
+
+          <div className="form-section">
+            <div className="attachment-header">
+              <span className="field-label">사진 및 링크 첨부</span>
+              <span className="field-hint">
+                {photoRetentionDays === 0
+                  ? '사진 영구 보관'
+                  : `사진 ${photoRetentionDays}일 보관 후 자동 만료`}
+              </span>
+            </div>
+
+            {!isReadOnly && (
+              <div className="attachment-inputs">
+                <label className="file-upload-btn">
+                  {isUploadingAttachment ? '압축·업로드 중...' : '📷 사진 추가'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    disabled={isUploadingAttachment}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      setAttachmentError(null);
+                      const isCreatingTarget =
+                        mode === 'create' ||
+                        (isRecurringMaster && editScope === 'this_occurrence');
+                      if (isCreatingTarget || !initialEvent) {
+                        setPendingFiles((prev) => [...prev, file]);
+                        return;
+                      }
+                      setIsUploadingAttachment(true);
+                      try {
+                        await onAddPhotoAttachment(initialEvent, file);
+                      } catch (err) {
+                        setAttachmentError(
+                          err instanceof Error ? err.message : '사진 업로드에 실패했습니다.'
+                        );
+                      } finally {
+                        setIsUploadingAttachment(false);
+                      }
+                    }}
+                  />
+                </label>
+
+                <div className="inline-input attachment-link-bar">
+                  <input
+                    type="url"
+                    placeholder="Google Photos / Drive / 외부 링크 (https://...)"
+                    value={linkUrlInput}
+                    onChange={(e) => setLinkUrlInput(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    placeholder="제목 (선택)"
+                    value={linkTitleInput}
+                    onChange={(e) => setLinkTitleInput(e.target.value)}
+                    style={{ maxWidth: 120 }}
+                  />
+                  <button
+                    type="button"
+                    disabled={!linkUrlInput.trim() || isUploadingAttachment}
+                    onClick={async () => {
+                      setAttachmentError(null);
+                      const classified = classifyAttachmentUrl(linkUrlInput);
+                      if (!classified) {
+                        setAttachmentError('유효한 http:// 또는 https:// 링크만 추가할 수 있습니다.');
+                        return;
+                      }
+                      const cleanTitle = linkTitleInput.trim();
+                      const isCreatingTarget =
+                        mode === 'create' ||
+                        (isRecurringMaster && editScope === 'this_occurrence');
+                      if (isCreatingTarget || !initialEvent) {
+                        setPendingLinks((prev) => [
+                          ...prev,
+                          { url: classified.url, title: cleanTitle },
+                        ]);
+                        setLinkUrlInput('');
+                        setLinkTitleInput('');
+                        return;
+                      }
+                      setIsUploadingAttachment(true);
+                      try {
+                        await onAddLinkAttachment(initialEvent, classified.url, cleanTitle || undefined);
+                        setLinkUrlInput('');
+                        setLinkTitleInput('');
+                      } catch (err) {
+                        setAttachmentError(
+                          err instanceof Error ? err.message : '링크 추가에 실패했습니다.'
+                        );
+                      } finally {
+                        setIsUploadingAttachment(false);
+                      }
+                    }}
+                  >
+                    링크 추가
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {attachmentError && <p className="auth-error">{attachmentError}</p>}
+
+            {(visibleAttachments.length > 0 || pendingFiles.length > 0 || pendingLinks.length > 0) && (
+              <div className="attachment-list">
+                {visibleAttachments.map((att) => {
+                  if (att.kind === 'photo') {
+                    const imgUrl = resolvedPhotoUrls[att.id];
+                    return (
+                      <div key={att.id} className="attachment-photo-card">
+                        {imgUrl ? (
+                          <a href={imgUrl} target="_blank" rel="noopener noreferrer">
+                            <img src={imgUrl} alt={att.title ?? '첨부 사진'} />
+                          </a>
+                        ) : (
+                          <div className="attachment-placeholder">사진 불러오는 중...</div>
+                        )}
+                        <div className="attachment-card-footer">
+                          <span className="field-hint">
+                            {att.expires_at ? `~${att.expires_at.slice(0, 10)}` : '영구 보관'}
+                          </span>
+                          {!isReadOnly && (
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              onClick={() => void onDeleteAttachment(att)}
+                              aria-label="첨부 삭제"
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  const kindBadge =
+                    att.kind === 'google_photos_link'
+                      ? 'Google Photos'
+                      : att.kind === 'google_drive_link'
+                        ? 'Google Drive'
+                        : '링크';
+
+                  return (
+                    <div key={att.id} className="attachment-link-card">
+                      <span className="cal-badge">{kindBadge}</span>
+                      <a
+                        href={att.external_url ?? '#'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {att.title || att.external_url}
+                      </a>
+                      {!isReadOnly && (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          onClick={() => void onDeleteAttachment(att)}
+                          aria-label="링크 삭제"
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {pendingFiles.map((file, idx) => (
+                  <div key={`${file.name}-${idx}`} className="attachment-link-card">
+                    <span className="cal-badge">대기 사진</span>
+                    <span>{file.name}</span>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() =>
+                        setPendingFiles((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+
+                {pendingLinks.map((lnk, idx) => (
+                  <div key={`${lnk.url}-${idx}`} className="attachment-link-card">
+                    <span className="cal-badge">대기 링크</span>
+                    <span>{lnk.title || lnk.url}</span>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() =>
+                        setPendingLinks((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="form-row">

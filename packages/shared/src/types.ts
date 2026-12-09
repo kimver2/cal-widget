@@ -56,6 +56,8 @@ export interface CalendarInvitation {
   invited_email: string | null;
   invite_token: string;
   role: Exclude<CalendarRole, 'owner'>;
+  max_uses?: number;
+  use_count?: number;
   expires_at: string;
   accepted_by: string | null;
   accepted_at: string | null;
