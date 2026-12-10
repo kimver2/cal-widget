@@ -27,14 +27,50 @@ data class UpdateInfo(
 object AppUpdater {
     private const val ALLOWED_URL_PREFIX = "https://github.com/kimver2/cal-widget/releases/download/"
 
+    private fun openConnectionFollowingRedirects(
+        urlStr: String,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+        acceptHeader: String? = null,
+    ): HttpURLConnection {
+        var currentUrl = urlStr
+        repeat(5) {
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                useCaches = false
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("Pragma", "no-cache")
+                setRequestProperty("User-Agent", "CalWidget-Android-Updater")
+                if (acceptHeader != null) {
+                    setRequestProperty("Accept", acceptHeader)
+                }
+            }
+            val code = conn.responseCode
+            if (code in listOf(301, 302, 303, 307, 308)) {
+                val location = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (location.isNullOrBlank() || !location.startsWith("https://")) {
+                    error("유효하지 않은 리다이렉트 URL입니다.")
+                }
+                currentUrl = location
+            } else {
+                return conn
+            }
+        }
+        error("리다이렉트가 너무 많습니다.")
+    }
+
     suspend fun checkForUpdate(): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
         runCatching {
-            val conn = (URL(BuildConfig.UPDATE_MANIFEST_URL).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10_000
-                readTimeout = 10_000
-                setRequestProperty("Accept", "application/json")
-            }
+            val conn = openConnectionFollowingRedirects(
+                urlStr = BuildConfig.UPDATE_MANIFEST_URL,
+                connectTimeoutMs = 10_000,
+                readTimeoutMs = 10_000,
+                acceptHeader = "application/json",
+            )
             try {
                 val code = conn.responseCode
                 if (code !in 200..299) {
@@ -85,12 +121,11 @@ object AppUpdater {
             val tempFile = File(updatesDir, "calwidget-${info.build}.apk.part")
             tempFile.delete()
 
-            val conn = (URL(info.androidUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                instanceFollowRedirects = true
-                connectTimeout = 15_000
-                readTimeout = 60_000
-            }
+            val conn = openConnectionFollowingRedirects(
+                urlStr = info.androidUrl,
+                connectTimeoutMs = 15_000,
+                readTimeoutMs = 60_000,
+            )
 
             try {
                 val code = conn.responseCode

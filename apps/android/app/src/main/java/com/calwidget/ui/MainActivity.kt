@@ -37,14 +37,19 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -282,9 +287,13 @@ private fun CalCompanionScreen(
     var updateError by remember { mutableStateOf<String?>(null) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var updateStatusMessage by remember { mutableStateOf<String?>(null) }
+    var lastUpdateCheckMs by remember { mutableLongStateOf(0L) }
+    var awaitingInstallPermission by remember { mutableStateOf(false) }
+    var resumeTick by remember { mutableIntStateOf(0) }
 
     suspend fun runUpdateCheck(silentIfLatest: Boolean) {
         if (isCheckingUpdate) return
+        lastUpdateCheckMs = System.currentTimeMillis()
         isCheckingUpdate = true
         updateError = null
         if (!silentIfLatest) {
@@ -329,6 +338,32 @@ private fun CalCompanionScreen(
         repo.ensureDefaultLocalCalendar()
         repo.ensureDefaultBabyProfile()
         runUpdateCheck(silentIfLatest = true)
+    }
+
+    DisposableEffect(context) {
+        val lifecycle = (context as? LifecycleOwner)?.lifecycle
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeTick += 1
+                val readyApk = downloadedApkFile
+                if (awaitingInstallPermission && readyApk != null && AppUpdater.canRequestPackageInstalls(context)) {
+                    awaitingInstallPermission = false
+                    AppUpdater.launchApkInstaller(context, readyApk)
+                } else if (
+                    pendingUpdate == null &&
+                    !isCheckingUpdate &&
+                    System.currentTimeMillis() - lastUpdateCheckMs > 60_000L
+                ) {
+                    scope.launch {
+                        runUpdateCheck(silentIfLatest = true)
+                    }
+                }
+            }
+        }
+        lifecycle?.addObserver(observer)
+        onDispose {
+            lifecycle?.removeObserver(observer)
+        }
     }
 
     LaunchedEffect(activeTab, sessionStatus) {
@@ -836,7 +871,9 @@ private fun CalCompanionScreen(
 
     val activeUpdate = pendingUpdate
     if (activeUpdate != null) {
-        val canInstall = AppUpdater.canRequestPackageInstalls(context)
+        val canInstall = remember(resumeTick, activeUpdate) {
+            AppUpdater.canRequestPackageInstalls(context)
+        }
         val apkReady = downloadedApkFile
         val progress = updateDownloadProgress
         AlertDialog(
@@ -886,7 +923,10 @@ private fun CalCompanionScreen(
                         }
                     }
                     apkReady != null && !canInstall -> {
-                        Button(onClick = { AppUpdater.openInstallPermissionSettings(context) }) {
+                        Button(onClick = {
+                            awaitingInstallPermission = true
+                            AppUpdater.openInstallPermissionSettings(context)
+                        }) {
                             Text("설치 권한 허용")
                         }
                     }
