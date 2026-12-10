@@ -21,7 +21,7 @@ interface EventDao {
     @Query("SELECT * FROM events WHERE userId = 'local' AND deletedAt IS NULL")
     suspend fun getLocalDraftEvents(): List<EventEntity>
 
-    @Query("SELECT MAX(updatedAt) FROM events")
+    @Query("SELECT MAX(updatedAt) FROM events WHERE userId != 'local'")
     suspend fun getLastUpdatedAt(): String?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

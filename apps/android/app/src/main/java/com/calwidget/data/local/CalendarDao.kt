@@ -15,11 +15,17 @@ interface CalendarDao {
     @Query("SELECT * FROM calendars WHERE deletedAt IS NULL ORDER BY sortOrder ASC, createdAt ASC")
     suspend fun getActiveCalendarsSnapshot(): List<CalendarEntity>
 
+    @Query("SELECT * FROM calendars WHERE deletedAt IS NULL AND userId != 'local' ORDER BY sortOrder ASC, createdAt ASC")
+    suspend fun getSyncedActiveCalendarsSnapshot(): List<CalendarEntity>
+
     @Query("SELECT * FROM calendars WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): CalendarEntity?
 
-    @Query("SELECT MAX(updatedAt) FROM calendars")
+    @Query("SELECT MAX(updatedAt) FROM calendars WHERE userId != 'local'")
     suspend fun getLastUpdatedAt(): String?
+
+    @Query("DELETE FROM calendars WHERE userId = 'local'")
+    suspend fun deleteLocalPlaceholders()
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: CalendarEntity)

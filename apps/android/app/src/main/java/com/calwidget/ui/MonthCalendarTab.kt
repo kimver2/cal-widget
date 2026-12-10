@@ -247,7 +247,7 @@ fun MonthCalendarTab(
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(62.dp)
+                                .height(52.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(bgColor)
                                 .then(
@@ -343,6 +343,12 @@ fun MonthCalendarTab(
                             }
                         }
                     }
+                }
+                if (week < 5) {
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                    )
                 }
             }
         }

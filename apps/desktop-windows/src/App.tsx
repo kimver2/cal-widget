@@ -51,6 +51,7 @@ import {
 import { compressImageFile } from './lib/imageCompression.ts';
 import {
   onTrayClickThroughChange,
+  onTrayPinChange,
   setClickThrough,
   setDesktopPinned,
   setWidgetOpacity,
@@ -284,12 +285,17 @@ export function App() {
   }, [pinned]);
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
+    let unlistenClickThrough: (() => void) | undefined;
+    let unlistenPin: (() => void) | undefined;
     void onTrayClickThroughChange((nextLocked) => setLocked(nextLocked)).then((fn) => {
-      unlisten = fn;
+      unlistenClickThrough = fn;
+    });
+    void onTrayPinChange((nextPinned) => setPinned(nextPinned)).then((fn) => {
+      unlistenPin = fn;
     });
     return () => {
-      unlisten?.();
+      unlistenClickThrough?.();
+      unlistenPin?.();
     };
   }, []);
 

@@ -18,7 +18,7 @@ interface DayHighlightDao {
     @Query("SELECT * FROM calendar_day_highlights WHERE calendarId = :calendarId AND dateKey = :dateKey LIMIT 1")
     suspend fun getByCalendarAndDate(calendarId: String, dateKey: String): DayHighlightEntity?
 
-    @Query("SELECT MAX(updatedAt) FROM calendar_day_highlights")
+    @Query("SELECT MAX(updatedAt) FROM calendar_day_highlights WHERE updatedBy IS NULL OR updatedBy != 'local'")
     suspend fun getLastUpdatedAt(): String?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

@@ -21,12 +21,17 @@ import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
 import io.github.jan.supabase.realtime.Realtime
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.time.Instant
 import java.util.UUID
 import kotlin.coroutines.resume
@@ -91,8 +96,37 @@ class SupabaseSyncRepository(context: Context) {
         }
     }
 
+    private suspend fun checkGoogleProviderEnabled(): Boolean = withContext(Dispatchers.IO) {
+        val baseUrl = BuildConfig.SUPABASE_URL.trimEnd('/')
+        val key = BuildConfig.SUPABASE_ANON_KEY
+        if (baseUrl.isBlank() || key.isBlank()) return@withContext false
+
+        runCatching {
+            val conn = (URL("$baseUrl/auth/v1/settings").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5000
+                readTimeout = 5000
+                setRequestProperty("apikey", key)
+            }
+            try {
+                if (conn.responseCode !in 200..299) return@runCatching true
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(body)
+                val external = json.optJSONObject("external")
+                external?.optBoolean("google", false) ?: true
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault(true)
+    }
+
     suspend fun signInWithGoogle(): Result<Unit> {
         val c = client ?: return Result.failure(IllegalStateException("Supabase 환경 변수가 설정되지 않았습니다."))
+        if (!checkGoogleProviderEnabled()) {
+            return Result.failure(
+                IllegalStateException("Supabase 대시보드에서 Google 로그인이 아직 활성화되지 않았습니다. 지금은 이메일 회원가입/로그인을 이용해 주세요.")
+            )
+        }
         return runCatching {
             c.auth.signInWith(Google)
             Unit
@@ -172,7 +206,7 @@ class SupabaseSyncRepository(context: Context) {
         }.decodeList<CalendarEntity>()
         calendarDao.mergeDeltaLww(remoteCals)
 
-        var activeCals = calendarDao.getActiveCalendarsSnapshot()
+        var activeCals = calendarDao.getSyncedActiveCalendarsSnapshot()
         if (activeCals.isEmpty()) {
             val nowIso = Instant.now().toString()
             val createdCal = CalendarEntity(
@@ -204,6 +238,7 @@ class SupabaseSyncRepository(context: Context) {
             )
             upsertLocalAndPush(remapped)
         }
+        calendarDao.deleteLocalPlaceholders()
 
         val lastUpdated = dao.getLastUpdatedAt()
         val remoteEvents = c.postgrest["events"].select {
@@ -384,6 +419,38 @@ class SupabaseSyncRepository(context: Context) {
     companion object {
         @Volatile
         private var cachedClient: SupabaseClient? = null
+
+        fun formatAuthError(throwable: Throwable): String {
+            val raw = throwable.message?.trim().orEmpty()
+            val lower = raw.lowercase()
+            return when {
+                lower.contains("unsupported provider") || lower.contains("provider is not enabled") ->
+                    "Supabase 대시보드에서 Google 로그인이 아직 활성화되지 않았습니다. 지금은 이메일 회원가입/로그인을 이용해 주세요."
+                lower.contains("invalid login credentials") || lower.contains("invalid_credentials") ->
+                    "이메일 또는 비밀번호가 올바르지 않습니다. 계정이 없다면 '회원가입'을 먼저 눌러 주세요."
+                lower.contains("email not confirmed") ->
+                    "이메일 인증이 완료되지 않았습니다. 메일함의 인증 링크를 클릭한 뒤 다시 로그인해 주세요."
+                lower.contains("user already registered") || lower.contains("already been registered") ->
+                    "이미 가입된 이메일입니다. '로그인' 버튼을 눌러 주세요."
+                lower.contains("password should be at least") || lower.contains("weak_password") ->
+                    "비밀번호는 6자 이상 입력해 주세요."
+                lower.contains("unable to validate email") || lower.contains("invalid format") ->
+                    "올바른 이메일 주소 형식으로 입력해 주세요."
+                lower.contains("unknownhost") || lower.contains("failed to connect") ||
+                    lower.contains("timeout") || lower.contains("connect") ->
+                    "네트워크 연결을 확인한 뒤 다시 시도해 주세요."
+                raw.isNotBlank() -> {
+                    val sanitized = raw
+                        .lineSequence()
+                        .firstOrNull()
+                        ?.replace(Regex("https?://\\S+"), "[server]")
+                        ?.trim()
+                        .orEmpty()
+                    if (sanitized.isNotBlank()) sanitized else "인증 요청 중 오류가 발생했습니다."
+                }
+                else -> "인증 요청 중 오류가 발생했습니다."
+            }
+        }
 
         private fun getOrCreateClient(): SupabaseClient? {
             if (BuildConfig.SUPABASE_URL.isBlank() || BuildConfig.SUPABASE_ANON_KEY.isBlank()) {

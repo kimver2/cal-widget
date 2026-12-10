@@ -157,6 +157,11 @@ fun SettingsAccountTab(
                                 Text("Google")
                             }
                         }
+                        Text(
+                            text = "처음 이용 시 이메일·비밀번호 입력 후 '회원가입'을 먼저 진행해 주세요. (Google 로그인은 Supabase 대시보드에서 활성화 후 사용 가능합니다.)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
 

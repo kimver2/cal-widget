@@ -28,3 +28,12 @@ export async function onTrayClickThroughChange(
     handler(Boolean(event.payload));
   });
 }
+
+export async function onTrayPinChange(
+  handler: (pinned: boolean) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<boolean>('tray:pin-changed', (event) => {
+    handler(Boolean(event.payload));
+  });
+}

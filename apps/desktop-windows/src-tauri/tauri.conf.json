@@ -36,7 +36,8 @@
         "decorations": false,
         "skipTaskbar": true,
         "shadow": false,
-        "alwaysOnBottom": true
+        "visible": true,
+        "center": true
       }
     ]
   }

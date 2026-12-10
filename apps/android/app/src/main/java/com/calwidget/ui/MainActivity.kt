@@ -188,7 +188,7 @@ private fun CalCompanionScreen(
                 repo.syncDelta()
                 onWidgetRefresh()
             }.onFailure {
-                authErrorMessage = it.message
+                authErrorMessage = SupabaseSyncRepository.formatAuthError(it)
             }
         }
     }
@@ -374,7 +374,7 @@ private fun CalCompanionScreen(
                             isAuthBusy = true
                             authErrorMessage = null
                             repo.signInWithEmail(mail, pw).onFailure {
-                                authErrorMessage = it.message ?: "이메일 로그인에 실패했습니다."
+                                authErrorMessage = SupabaseSyncRepository.formatAuthError(it)
                             }
                             isAuthBusy = false
                         }
@@ -386,7 +386,7 @@ private fun CalCompanionScreen(
                             repo.signUpWithEmail(mail, pw).onSuccess {
                                 snackbarHostState.showSnackbar("회원가입 요청이 완료되었습니다. 메일함을 확인해 주세요.")
                             }.onFailure {
-                                authErrorMessage = it.message ?: "회원가입에 실패했습니다."
+                                authErrorMessage = SupabaseSyncRepository.formatAuthError(it)
                             }
                             isAuthBusy = false
                         }
@@ -396,7 +396,7 @@ private fun CalCompanionScreen(
                             isAuthBusy = true
                             authErrorMessage = null
                             repo.signInWithGoogle().onFailure {
-                                authErrorMessage = it.message ?: "Google 로그인을 시작할 수 없습니다."
+                                authErrorMessage = SupabaseSyncRepository.formatAuthError(it)
                             }
                             isAuthBusy = false
                         }
@@ -410,7 +410,7 @@ private fun CalCompanionScreen(
                                 onWidgetRefresh()
                                 snackbarHostState.showSnackbar("동기화를 완료했습니다.")
                             }.onFailure {
-                                authErrorMessage = it.message ?: "동기화에 실패했습니다."
+                                authErrorMessage = SupabaseSyncRepository.formatAuthError(it)
                             }
                             isAuthBusy = false
                         }
