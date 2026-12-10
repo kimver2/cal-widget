@@ -7,6 +7,9 @@ target/
 supabase/.temp/
 *.iml
 local.properties
+*.exe
+*.msi
+*.apk
 
 # Environment & Secrets
 .env
