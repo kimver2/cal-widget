@@ -30,10 +30,10 @@ android {
     }
 
     val signingKeystoreFile = file("calwidget-signing.jks")
-    val signingKeystorePass = (project.findProperty("ANDROID_KEYSTORE_PASS") as String?)
-        ?: System.getenv("ANDROID_KEYSTORE_PASS")
-    val signingKeyAlias = (project.findProperty("ANDROID_KEYSTORE_ALIAS") as String?)
-        ?: System.getenv("ANDROID_KEYSTORE_ALIAS")
+    val signingKeystorePass = (project.findProperty("ANDROID_KEYSTORE_PASS") as String?)?.takeIf { it.isNotBlank() }
+        ?: System.getenv("ANDROID_KEYSTORE_PASS")?.takeIf { it.isNotBlank() }
+    val signingKeyAlias = (project.findProperty("ANDROID_KEYSTORE_ALIAS") as String?)?.takeIf { it.isNotBlank() }
+        ?: System.getenv("ANDROID_KEYSTORE_ALIAS")?.takeIf { it.isNotBlank() }
         ?: "calwidget"
 
     signingConfigs {
