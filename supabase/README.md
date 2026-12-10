@@ -38,9 +38,9 @@ supabase functions deploy cleanup-expired-attachments --no-verify-jwt
 ### Edge Function 시크릿
 ```bash
 supabase secrets set \
-  FCM_PROJECT_ID=<FIREBASE_PROJECT_ID> \
   FCM_SERVICE_ACCOUNT_JSON='<SERVICE_ACCOUNT_JSON>' \
-  CALWIDGET_INTERNAL_SECRET=<RANDOM_32BYTE_HEX>
+  INTERNAL_WEBHOOK_SECRET=<RANDOM_32BYTE_HEX> \
+  INTERNAL_CRON_SECRET=<RANDOM_32BYTE_HEX>
 ```
 
 ---
@@ -51,7 +51,7 @@ SQL Editor에서 아래 설정을 등록하면 일정·멤버·하이라이트·
 
 ```sql
 alter database postgres set app.settings.push_sync_url = 'https://<PROJECT_REF>.supabase.co/functions/v1/push-sync-notify';
-alter database postgres set app.settings.push_sync_secret = '<CALWIDGET_INTERNAL_SECRET>';
+alter database postgres set app.settings.push_sync_secret = '<INTERNAL_WEBHOOK_SECRET>';
 ```
 
 ---
@@ -62,7 +62,7 @@ alter database postgres set app.settings.push_sync_secret = '<CALWIDGET_INTERNAL
 
 ```bash
 curl -X POST "https://<PROJECT_REF>.supabase.co/functions/v1/cleanup-expired-attachments" \
-  -H "x-calwidget-internal-secret: <CALWIDGET_INTERNAL_SECRET>" \
+  -H "x-calwidget-internal-secret: <INTERNAL_CRON_SECRET>" \
   -H "Content-Type: application/json"
 ```
 
