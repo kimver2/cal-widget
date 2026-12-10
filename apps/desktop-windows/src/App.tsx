@@ -70,6 +70,7 @@ import {
   onTrayAutostartChange,
   onTrayClickThroughChange,
   onTrayPinChange,
+  openExternalUrl,
   saveAuthSession,
   setAutostartEnabled as setNativeAutostartEnabled,
   setClickThrough,
@@ -1656,14 +1657,13 @@ export function App() {
           </div>
           <div className="next-event-actions">
             {nextUpcomingEvent.mapUrl && (
-              <a
+              <button
+                type="button"
                 className="map-open-link"
-                href={nextUpcomingEvent.mapUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+                onClick={() => void openExternalUrl(nextUpcomingEvent.mapUrl!)}
               >
                 지도
-              </a>
+              </button>
             )}
             <button
               type="button"

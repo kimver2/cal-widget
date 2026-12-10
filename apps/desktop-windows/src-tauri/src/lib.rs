@@ -3,11 +3,24 @@ mod win32_desktop;
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, WebviewWindow,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Position, Size, WebviewWindow,
+    WindowEvent,
 };
+
+static LAST_BOUNDS_SAVE_MS: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct WindowBounds {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 struct AutostartPref {
@@ -32,6 +45,77 @@ fn autostart_pref_path(app: &AppHandle) -> Result<PathBuf, String> {
 
 fn auth_session_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(ensure_app_data_dir(app)?.join("auth_session.json"))
+}
+
+fn window_bounds_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(ensure_app_data_dir(app)?.join("window_bounds.json"))
+}
+
+fn load_window_bounds(app: &AppHandle) -> Option<WindowBounds> {
+    let path = window_bounds_path(app).ok()?;
+    let raw = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str::<WindowBounds>(&raw).ok()
+}
+
+fn save_window_bounds(app: &AppHandle, bounds: WindowBounds) {
+    if let Ok(path) = window_bounds_path(app) {
+        if let Ok(raw) = serde_json::to_string(&bounds) {
+            let _ = std::fs::write(path, raw);
+        }
+    }
+}
+
+fn is_bounds_visible_on_any_monitor(win: &WebviewWindow, b: WindowBounds) -> bool {
+    if b.width < 400 || b.height < 360 || b.width > 7680 || b.height > 4320 {
+        return false;
+    }
+    if b.x <= -10000 || b.y <= -10000 {
+        return false;
+    }
+    let monitors = match win.available_monitors() {
+        Ok(m) if !m.is_empty() => m,
+        _ => return true,
+    };
+    let b_left = b.x as i64;
+    let b_top = b.y as i64;
+    let b_right = b_left + b.width as i64;
+    let b_bottom = b_top + b.height as i64;
+
+    monitors.into_iter().any(|m| {
+        let pos = m.position();
+        let size = m.size();
+        let m_left = pos.x as i64;
+        let m_top = pos.y as i64;
+        let m_right = m_left + size.width as i64;
+        let m_bottom = m_top + size.height as i64;
+        let overlap_w = (b_right.min(m_right) - b_left.max(m_left)).max(0);
+        let overlap_h = (b_bottom.min(m_bottom) - b_top.max(m_top)).max(0);
+        overlap_w >= 80 && overlap_h >= 80
+    })
+}
+
+fn capture_and_save_bounds(app: &AppHandle, win: &WebviewWindow) {
+    if win.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let Ok(pos) = win.outer_position() else {
+        return;
+    };
+    let Ok(size) = win.inner_size() else {
+        return;
+    };
+    if size.width < 400 || size.height < 360 || pos.x <= -10000 || pos.y <= -10000 {
+        return;
+    }
+    save_window_bounds(
+        app,
+        WindowBounds {
+            x: pos.x,
+            y: pos.y,
+            width: size.width,
+            height: size.height,
+        },
+    );
 }
 
 fn read_autostart_pref(app: &AppHandle) -> Option<bool> {
@@ -80,6 +164,11 @@ fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> 
 #[tauri::command]
 fn send_system_notification(title: String, body: String) -> Result<(), String> {
     win32_desktop::send_system_notification(title, body)
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    win32_desktop::open_external_url(url)
 }
 
 #[tauri::command]
@@ -153,7 +242,21 @@ pub fn run() {
             }
 
             if let Some(win) = app.get_webview_window("main") {
-                let _ = win.center();
+                if let Some(bounds) = load_window_bounds(handle) {
+                    if is_bounds_visible_on_any_monitor(&win, bounds) {
+                        let _ = win.set_size(Size::Physical(PhysicalSize::new(
+                            bounds.width,
+                            bounds.height,
+                        )));
+                        let _ = win.set_position(Position::Physical(PhysicalPosition::new(
+                            bounds.x, bounds.y,
+                        )));
+                    } else {
+                        let _ = win.center();
+                    }
+                } else {
+                    let _ = win.center();
+                }
                 let _ = win.show();
                 let _ = win32_desktop::set_desktop_pinned(&win, true);
             }
@@ -233,6 +336,9 @@ pub fn run() {
                         }
                     }
                     "quit" => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            capture_and_save_bounds(app, &win);
+                        }
                         app.exit(0);
                     }
                     _ => {}
@@ -247,6 +353,31 @@ pub fn run() {
 
             Ok(())
         })
+        .on_window_event(|window, event| match event {
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                if window.label() == "main" {
+                    let now_ms = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0);
+                    let prev = LAST_BOUNDS_SAVE_MS.load(Ordering::Relaxed);
+                    if now_ms.saturating_sub(prev) >= 250 {
+                        LAST_BOUNDS_SAVE_MS.store(now_ms, Ordering::Relaxed);
+                        if let Some(win) = window.app_handle().get_webview_window("main") {
+                            capture_and_save_bounds(window.app_handle(), &win);
+                        }
+                    }
+                }
+            }
+            WindowEvent::CloseRequested { .. } => {
+                if window.label() == "main" {
+                    if let Some(win) = window.app_handle().get_webview_window("main") {
+                        capture_and_save_bounds(window.app_handle(), &win);
+                    }
+                }
+            }
+            _ => {}
+        })
         .invoke_handler(tauri::generate_handler![
             set_desktop_pinned,
             set_click_through,
@@ -254,6 +385,7 @@ pub fn run() {
             get_autostart_enabled,
             set_autostart_enabled,
             send_system_notification,
+            open_external_url,
             load_auth_session,
             save_auth_session,
             clear_auth_session,

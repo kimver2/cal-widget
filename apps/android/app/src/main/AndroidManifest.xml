@@ -45,6 +45,7 @@
 
         <receiver
             android:name=".widget.CalGlanceWidgetReceiver"
+            android:label="CalWidget 달력"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -52,6 +53,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/cal_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BabyCareGlanceWidgetReceiver"
+            android:label="CalWidget 육아"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/baby_widget_info" />
         </receiver>
 
         <service

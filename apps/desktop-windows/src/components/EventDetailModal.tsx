@@ -20,6 +20,7 @@ import {
   type UserPreferences,
 } from '@cal-widget/shared';
 import { listRegisteredUsers, shareEventToUsers } from '../lib/supabase.ts';
+import { openExternalUrl } from '../lib/tauriBridge.ts';
 
 export type EventDeleteAction =
   | { kind: 'single'; event: CalendarEvent }
@@ -1044,14 +1045,13 @@ export function EventDetailModal({
                 {showMapPreview ? '지도 닫기' : '지도 확인'}
               </button>
               {mapLinks?.googleMaps && (
-                <a
+                <button
+                  type="button"
                   className="map-open-link"
-                  href={mapLinks.googleMaps}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  onClick={() => void openExternalUrl(mapLinks.googleMaps!)}
                 >
                   Google 지도 ↗
-                </a>
+                </button>
               )}
             </div>
             {googleEmbedUrl && (
@@ -1062,20 +1062,6 @@ export function EventDetailModal({
                 loading="lazy"
                 referrerPolicy="no-referrer-when-downgrade"
               />
-            )}
-            {mapLinks && (
-              <div className="map-links-row">
-                {mapLinks.naverMap && (
-                  <a href={mapLinks.naverMap} target="_blank" rel="noopener noreferrer">
-                    네이버 지도
-                  </a>
-                )}
-                {mapLinks.kakaoMap && (
-                  <a href={mapLinks.kakaoMap} target="_blank" rel="noopener noreferrer">
-                    카카오맵
-                  </a>
-                )}
-              </div>
             )}
           </div>
 

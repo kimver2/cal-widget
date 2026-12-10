@@ -292,6 +292,31 @@ $n.Dispose()
         });
         Ok(())
     }
+
+    pub fn open_external_url(url: String) -> Result<(), String> {
+        let trimmed = url.trim().to_string();
+        if !(trimmed.starts_with("http://") || trimmed.starts_with("https://"))
+            || trimmed.contains('\r')
+            || trimmed.contains('\n')
+            || trimmed.contains('\0')
+        {
+            return Err("허용되지 않는 URL 형식입니다.".to_string());
+        }
+        std::thread::spawn(move || {
+            let _ = Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    "Start-Process -FilePath $env:CALWIDGET_OPEN_URL",
+                ])
+                .env("CALWIDGET_OPEN_URL", trimmed)
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        });
+        Ok(())
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -353,10 +378,30 @@ mod imp {
     pub fn send_system_notification(_title: String, _body: String) -> Result<(), String> {
         Ok(())
     }
+
+    pub fn open_external_url(url: String) -> Result<(), String> {
+        let trimmed = url.trim().to_string();
+        if !(trimmed.starts_with("http://") || trimmed.starts_with("https://"))
+            || trimmed.contains('\r')
+            || trimmed.contains('\n')
+            || trimmed.contains('\0')
+        {
+            return Err("허용되지 않는 URL 형식입니다.".to_string());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = std::process::Command::new("open").arg(&trimmed).spawn();
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let _ = std::process::Command::new("xdg-open").arg(&trimmed).spawn();
+        }
+        Ok(())
+    }
 }
 
 pub use imp::{
     bring_to_front_center, is_autostart_enabled, is_desktop_pinned, is_widget_visible,
-    send_system_notification, set_autostart_enabled, set_click_through, set_desktop_pinned,
-    set_widget_visible,
+    open_external_url, send_system_notification, set_autostart_enabled, set_click_through,
+    set_desktop_pinned, set_widget_visible,
 };

@@ -13,6 +13,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.calwidget.data.remote.SupabaseSyncRepository
 import com.calwidget.reminder.EventReminderScheduler
+import com.calwidget.widget.BabyCareGlanceWidget
 import com.calwidget.widget.CalGlanceWidget
 import java.util.concurrent.TimeUnit
 
@@ -27,6 +28,7 @@ class SyncWorker(
             repo.syncDelta()
             EventReminderScheduler.rescheduleAll(applicationContext)
             CalGlanceWidget().updateAll(applicationContext)
+            BabyCareGlanceWidget().updateAll(applicationContext)
             Result.success()
         } catch (e: Exception) {
             if (runAttemptCount < 3) Result.retry() else Result.failure()

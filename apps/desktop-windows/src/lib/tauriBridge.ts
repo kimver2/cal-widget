@@ -105,6 +105,14 @@ export async function sendSystemNotification(title: string, body: string): Promi
   await invoke('send_system_notification', { title, body });
 }
 
+export async function openExternalUrl(url: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.open(url, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  await invoke('open_external_url', { url });
+}
+
 export async function downloadAndApplyUpdate(
   downloadUrl: string,
   expectedSha256: string | null

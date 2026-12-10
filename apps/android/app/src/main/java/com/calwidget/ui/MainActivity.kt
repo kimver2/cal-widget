@@ -73,6 +73,7 @@ import com.calwidget.reminder.EventReminderScheduler
 import com.calwidget.sync.SyncWorker
 import com.calwidget.update.AppUpdater
 import com.calwidget.update.UpdateInfo
+import com.calwidget.widget.BabyCareGlanceWidget
 import com.calwidget.widget.CalGlanceWidget
 import io.github.jan.supabase.auth.status.SessionStatus
 import kotlinx.coroutines.Dispatchers
@@ -133,11 +134,13 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_SELECTED_DATE = "selected_date"
         const val EXTRA_OPEN_CREATE = "open_create_event"
+        const val EXTRA_OPEN_TAB = "open_tab"
     }
 
     private lateinit var repo: SupabaseSyncRepository
     private val requestedDateState = mutableStateOf<String?>(null)
     private val requestedOpenCreateState = mutableStateOf(false)
+    private val requestedTabState = mutableStateOf<Int?>(null)
     private val permissionVersionState = mutableIntStateOf(0)
 
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -170,6 +173,10 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(EXTRA_OPEN_CREATE, false) || dataUri?.host == "create") {
             requestedOpenCreateState.value = true
         }
+        val tabExtra = intent.getIntExtra(EXTRA_OPEN_TAB, -1)
+        if (tabExtra in 0..3) {
+            requestedTabState.value = tabExtra
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -190,14 +197,17 @@ class MainActivity : ComponentActivity() {
                 repo = repo,
                 requestedDateKey = requestedDateState.value,
                 requestedOpenCreate = requestedOpenCreateState.value,
+                requestedTab = requestedTabState.value,
                 permissionRefreshKey = permissionVersionState.intValue,
                 onRequestNotificationPermission = { requestNotificationPermissionIfNeeded() },
                 onConsumeWidgetRequest = {
                     requestedDateState.value = null
                     requestedOpenCreateState.value = false
+                    requestedTabState.value = null
                 }
             ) {
                 CalGlanceWidget().updateAll(applicationContext)
+                BabyCareGlanceWidget().updateAll(applicationContext)
             }
         }
     }
@@ -219,6 +229,7 @@ private fun CalWidgetApp(
     repo: SupabaseSyncRepository,
     requestedDateKey: String?,
     requestedOpenCreate: Boolean,
+    requestedTab: Int? = null,
     permissionRefreshKey: Int = 0,
     onRequestNotificationPermission: () -> Unit = {},
     onConsumeWidgetRequest: () -> Unit,
@@ -244,6 +255,7 @@ private fun CalWidgetApp(
             repo = repo,
             requestedDateKey = requestedDateKey,
             requestedOpenCreate = requestedOpenCreate,
+            requestedTab = requestedTab,
             permissionRefreshKey = permissionRefreshKey,
             onRequestNotificationPermission = onRequestNotificationPermission,
             onConsumeWidgetRequest = onConsumeWidgetRequest,
@@ -279,6 +291,7 @@ private fun CalCompanionScreen(
     repo: SupabaseSyncRepository,
     requestedDateKey: String?,
     requestedOpenCreate: Boolean,
+    requestedTab: Int? = null,
     permissionRefreshKey: Int = 0,
     onRequestNotificationPermission: () -> Unit = {},
     onConsumeWidgetRequest: () -> Unit,
@@ -417,8 +430,8 @@ private fun CalCompanionScreen(
         }
     }
 
-    LaunchedEffect(requestedDateKey, requestedOpenCreate) {
-        if (requestedDateKey != null || requestedOpenCreate) {
+    LaunchedEffect(requestedDateKey, requestedOpenCreate, requestedTab) {
+        if (requestedDateKey != null || requestedOpenCreate || requestedTab != null) {
             val parsedDate = requestedDateKey?.let {
                 runCatching { LocalDate.parse(it) }.getOrNull()
             }
@@ -426,7 +439,7 @@ private fun CalCompanionScreen(
                 selectedDate = parsedDate
                 currentMonth = YearMonth.from(parsedDate)
             }
-            activeTab = 0
+            activeTab = requestedTab ?: 0
             if (requestedOpenCreate) {
                 editingEvent = null
                 createForDate = parsedDate ?: selectedDate
