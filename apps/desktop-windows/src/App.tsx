@@ -79,6 +79,26 @@ import { BabyCareModal } from './components/BabyCareModal.tsx';
 import { CalendarBar } from './components/CalendarBar.tsx';
 import { DayHighlightPopover } from './components/DayHighlightPopover.tsx';
 import {
+  IconBaby,
+  IconBell,
+  IconCheck,
+  IconChevronLeft,
+  IconChevronRight,
+  IconCircle,
+  IconLock,
+  IconLogIn,
+  IconLogOut,
+  IconMapPin,
+  IconPalette,
+  IconPaperclip,
+  IconPin,
+  IconPlus,
+  IconRepeat,
+  IconSettings,
+  IconUnlock,
+  IconX,
+} from './components/Icons.tsx';
+import {
   EventDetailModal,
   type EventDeleteAction,
   type EventSaveAction,
@@ -258,7 +278,11 @@ export function App() {
 
   // Modals & Popovers
   const [detailModal, setDetailModal] = useState<DetailModalState | null>(null);
-  const [highlightPickerDateKey, setHighlightPickerDateKey] = useState<string | null>(null);
+  const [highlightPicker, setHighlightPicker] = useState<{
+    dateKey: string;
+    top: number;
+    left: number;
+  } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [shareTargetCalendar, setShareTargetCalendar] = useState<Calendar | null>(null);
   const [showJoinModal, setShowJoinModal] = useState(false);
@@ -1238,7 +1262,7 @@ export function App() {
     };
 
     setDayHighlights((prev) => mergeDayHighlights(prev, [nextHighlight]));
-    setHighlightPickerDateKey(null);
+    setHighlightPicker(null);
 
     if (userId) {
       try {
@@ -1252,7 +1276,7 @@ export function App() {
 
   const handleClearDayHighlight = async (dateKey: string) => {
     const existing = highlightByDate.get(dateKey);
-    setHighlightPickerDateKey(null);
+    setHighlightPicker(null);
     if (!existing) return;
 
     const nowIso = new Date().toISOString();
@@ -1303,20 +1327,20 @@ export function App() {
       data-theme={preferences.theme_mode}
       style={{ '--widget-opacity': opacity } as React.CSSProperties}
       onClick={() => {
-        setHighlightPickerDateKey(null);
+        setHighlightPicker(null);
         setShowSettings(false);
       }}
     >
       <header className="widget-toolbar" data-tauri-drag-region>
         <div className="month-nav">
           <button type="button" onClick={handlePrevMonth} aria-label="이전 달">
-            ‹
+            <IconChevronLeft size={15} />
           </button>
           <span className="month-title">
             {viewYear}년 {viewMonth}월
           </span>
           <button type="button" onClick={handleNextMonth} aria-label="다음 달">
-            ›
+            <IconChevronRight size={15} />
           </button>
           <button
             type="button"
@@ -1339,7 +1363,8 @@ export function App() {
               })
             }
           >
-            + 일정
+            <IconPlus size={14} />
+            <span>일정</span>
           </button>
         </div>
 
@@ -1362,7 +1387,8 @@ export function App() {
             onClick={() => setPinned((p) => !p)}
             title="바탕화면 고정"
           >
-            {pinned ? '📌 고정됨' : '📌 고정'}
+            <IconPin size={14} />
+            <span>{pinned ? '고정됨' : '고정'}</span>
           </button>
           <button
             type="button"
@@ -1370,7 +1396,8 @@ export function App() {
             onClick={() => setShowBabyCareModal(true)}
             title="아기 육아 일지 (수유·음식·수면·예방접종)"
           >
-            👶 육아
+            <IconBaby size={14} />
+            <span>육아</span>
           </button>
           <button
             type="button"
@@ -1378,7 +1405,8 @@ export function App() {
             onClick={() => setLocked((l) => !l)}
             title="잠금 (클릭 투과 — 해제: 트레이 아이콘 좌클릭 또는 우클릭 메뉴)"
           >
-            {locked ? '🔒 잠김' : '🔓 잠금'}
+            {locked ? <IconLock size={14} /> : <IconUnlock size={14} />}
+            <span>{locked ? '잠김' : '잠금'}</span>
           </button>
           <div className="settings-anchor" onClick={(e) => e.stopPropagation()}>
             <button
@@ -1388,7 +1416,7 @@ export function App() {
               title="표시 및 알림 설정"
               aria-label="설정"
             >
-              ⚙
+              <IconSettings size={15} />
             </button>
             {showSettings && (
               <SettingsPopover
@@ -1412,11 +1440,13 @@ export function App() {
               onClick={() => void handleSignOut()}
               title={loggedInEmail ? `${loggedInEmail} (로그아웃)` : '로그아웃'}
             >
-              로그아웃
+              <IconLogOut size={14} />
+              <span>로그아웃</span>
             </button>
           ) : (
             <button type="button" onClick={() => setShowAuthModal(true)}>
-              로그인/동기화
+              <IconLogIn size={14} />
+              <span>로그인</span>
             </button>
           )}
         </div>
@@ -1437,7 +1467,7 @@ export function App() {
 
       {locked && (
         <div className="lock-notice-banner">
-          🔒 클릭 투과 잠금 중 · 작업표시줄 트레이 아이콘을 클릭하거나 우클릭 → &apos;클릭 투과 잠금 해제&apos;로 해제하세요.
+          클릭 투과 잠금 중 · 작업표시줄 트레이 아이콘을 클릭하거나 우클릭 → &apos;클릭 투과 잠금 해제&apos;로 해제하세요.
         </div>
       )}
 
@@ -1500,13 +1530,13 @@ export function App() {
               onDoubleClick={() => {
                 setEditingDateKey(cell.dateKey);
                 setMemoDraft('');
-                setHighlightPickerDateKey(null);
+                setHighlightPicker(null);
               }}
             >
               <div className="day-cell-header">
                 <div className="day-meta">
                   <span
-                    className={`day-number ${isRedDay ? 'sun' : isBlueDay ? 'sat' : ''}`}
+                    className={`day-number ${cell.isToday ? 'today-badge' : isRedDay ? 'sun' : isBlueDay ? 'sat' : ''}`}
                   >
                     {cell.day}
                   </span>
@@ -1530,20 +1560,33 @@ export function App() {
                       })
                     }
                   >
-                    +
+                    <IconPlus size={11} />
                   </button>
                   <button
                     type="button"
                     className="cell-action-btn"
                     title="날짜 배경색"
                     aria-label={`${cell.dateKey} 배경색 설정`}
-                    onClick={() =>
-                      setHighlightPickerDateKey((prev) =>
-                        prev === cell.dateKey ? null : cell.dateKey
-                      )
-                    }
+                    onClick={(e) => {
+                      if (highlightPicker?.dateKey === cell.dateKey) {
+                        setHighlightPicker(null);
+                        return;
+                      }
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const popoverW = 240;
+                      const popoverH = 168;
+                      const left = Math.max(
+                        12,
+                        Math.min(rect.right - popoverW, window.innerWidth - popoverW - 12)
+                      );
+                      const top =
+                        rect.bottom + 8 + popoverH <= window.innerHeight - 12
+                          ? rect.bottom + 8
+                          : Math.max(12, rect.top - popoverH - 8);
+                      setHighlightPicker({ dateKey: cell.dateKey, top, left });
+                    }}
                   >
-                    ◐
+                    <IconPalette size={11} />
                   </button>
                 </div>
               </div>
@@ -1578,7 +1621,7 @@ export function App() {
                         title="완료 토글"
                         aria-label="완료 토글"
                       >
-                        {occ.event.is_completed ? '✓' : '○'}
+                        {occ.event.is_completed ? <IconCheck size={11} /> : <IconCircle size={11} />}
                       </button>
                       <button
                         type="button"
@@ -1598,11 +1641,25 @@ export function App() {
                         <span className="event-title-text">{occ.event.title}</span>
                       </button>
                       <span className="event-badges">
-                        {occ.event.rrule && <span title="반복">↻</span>}
-                        {occ.event.reminder_minutes.length > 0 && <span title="알림">🔔</span>}
-                        {hasLocation && <span title="위치">📍</span>}
+                        {occ.event.rrule && (
+                          <span title="반복">
+                            <IconRepeat size={10} />
+                          </span>
+                        )}
+                        {occ.event.reminder_minutes.length > 0 && (
+                          <span title="알림">
+                            <IconBell size={10} />
+                          </span>
+                        )}
+                        {hasLocation && (
+                          <span title="위치">
+                            <IconMapPin size={10} />
+                          </span>
+                        )}
                         {activeAttachmentEventIds.has(occ.event.id) && (
-                          <span title="첨부파일">📎</span>
+                          <span title="첨부파일">
+                            <IconPaperclip size={10} />
+                          </span>
                         )}
                       </span>
                       <button
@@ -1623,22 +1680,12 @@ export function App() {
                         }}
                         aria-label="삭제"
                       >
-                        ×
+                        <IconX size={11} />
                       </button>
                     </div>
                   );
                 })}
               </div>
-
-              {highlightPickerDateKey === cell.dateKey && (
-                <DayHighlightPopover
-                  dateKey={cell.dateKey}
-                  currentColor={highlight?.bg_color ?? null}
-                  onSelectColor={(c) => void handleSelectDayHighlight(cell.dateKey, c)}
-                  onClearColor={() => void handleClearDayHighlight(cell.dateKey)}
-                  onClose={() => setHighlightPickerDateKey(null)}
-                />
-              )}
 
               {isEditing && (
                 <div className="quick-memo-popover" onClick={(e) => e.stopPropagation()}>
@@ -1688,6 +1735,17 @@ export function App() {
           );
         })}
       </main>
+
+      {highlightPicker && (
+        <DayHighlightPopover
+          dateKey={highlightPicker.dateKey}
+          currentColor={highlightByDate.get(highlightPicker.dateKey)?.bg_color ?? null}
+          position={{ top: highlightPicker.top, left: highlightPicker.left }}
+          onSelectColor={(c) => void handleSelectDayHighlight(highlightPicker.dateKey, c)}
+          onClearColor={() => void handleClearDayHighlight(highlightPicker.dateKey)}
+          onClose={() => setHighlightPicker(null)}
+        />
+      )}
 
       {detailModal && (
         <EventDetailModal

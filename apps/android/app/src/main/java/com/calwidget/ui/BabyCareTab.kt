@@ -1,5 +1,6 @@
 package com.calwidget.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -112,14 +114,21 @@ fun BabyCareTab(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. 아기 프로필 & D+일수 카드
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
@@ -131,29 +140,32 @@ fun BabyCareTab(
                             if (babyProfile != null) {
                                 val birth = runCatching { LocalDate.parse(babyProfile.birthDate.take(10)) }.getOrNull()
                                 val daysOld = birth?.let { ChronoUnit.DAYS.between(it, today).toInt() + 1 }
-                                val genderEmoji = if (babyProfile.gender == "male") "👦" else "👧"
                                 val genderLabel = when (babyProfile.gender) {
                                     "male" -> "남아"
                                     "female" -> "여아"
                                     else -> ""
                                 }
                                 Text(
-                                    text = "$genderEmoji ${babyProfile.name}" +
+                                    text = babyProfile.name +
                                         (if (genderLabel.isNotEmpty()) " ($genderLabel)" else "") +
                                         (daysOld?.let { if (it >= 1) " · 생후 D+${it}일" else "" } ?: ""),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "출생일: ${babyProfile.birthDate.take(10)}",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = "출생일 ${babyProfile.birthDate.take(10)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFeatureSettings = "tnum"
+                                    ),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             } else {
                                 Text(
-                                    text = "👶 우리 아기 프로필을 등록해 보세요",
+                                    text = "아기 프로필을 등록해 주세요",
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
                                     text = "생후 D+일수와 100일·첫돌·예방접종 일정을 자동으로 챙겨드려요.",
@@ -174,7 +186,7 @@ fun BabyCareTab(
                                 onClick = { onRegisterMilestones(babyProfile.name, birth) },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("💉 50·100·200일·첫돌·예방접종 달력 자동 등록", fontSize = 12.sp)
+                                Text("50·100·200일·첫돌·예방접종 달력 자동 등록", fontSize = 12.sp)
                             }
                         }
                     }
@@ -186,13 +198,15 @@ fun BabyCareTab(
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                )
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
             ) {
                 Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -200,12 +214,12 @@ fun BabyCareTab(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "⏱️ 실시간 상태 (부부 자동 공유)",
+                            text = "실시간 상태 · 부부 자동 공유",
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.SemiBold
                         )
                         TextButton(onClick = onSyncNow) {
-                            Text("↻ 불러오기", fontSize = 11.sp)
+                            Text("새로고침", fontSize = 12.sp)
                         }
                     }
                     val feedStatusText = latestFeed?.let { feed ->
@@ -215,9 +229,12 @@ fun BabyCareTab(
                             else -> feed.foodText ?: "식사"
                         }
                         val who = feed.recordedByName.ifBlank { "부모" }
-                        "🍼 마지막 수유/밥: $elapsed ($detail · $who)"
-                    } ?: "🍼 아직 수유/식사 기록이 없습니다."
-                    Text(feedStatusText, style = MaterialTheme.typography.bodySmall)
+                        "마지막 수유/밥: $elapsed ($detail · $who)"
+                    } ?: "아직 수유/식사 기록이 없습니다."
+                    Text(
+                        feedStatusText,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
+                    )
 
                     if (activeSleep != null) {
                         val mins = formatElapsedSince(activeSleep.startedAt)
@@ -227,9 +244,9 @@ fun BabyCareTab(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "😴 현재 수면 중 ($mins 경과)",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Bold,
+                                text = "현재 수면 중 ($mins 경과)",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Button(
@@ -238,15 +255,18 @@ fun BabyCareTab(
                                     containerColor = MaterialTheme.colorScheme.primary
                                 )
                             ) {
-                                Text("☀️ 깼어요", fontSize = 12.sp)
+                                Text("깼어요", fontSize = 12.sp)
                             }
                         }
                     } else {
                         val sleepStatusText = latestSleep?.let { slp ->
                             val elapsed = formatElapsedSince(slp.endedAt ?: slp.startedAt)
-                            "😴 마지막 수면: $elapsed"
-                        } ?: "😴 아직 수면 기록이 없습니다."
-                        Text(sleepStatusText, style = MaterialTheme.typography.bodySmall)
+                            "마지막 수면: $elapsed"
+                        } ?: "아직 수면 기록이 없습니다."
+                        Text(
+                            sleepStatusText,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
+                        )
                     }
                 }
             }
@@ -254,12 +274,19 @@ fun BabyCareTab(
 
         // 3. 1초 육아 기록 버튼 그리드
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
                 Column(
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("⚡ 1초 기록하기", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("빠른 기록", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -268,13 +295,13 @@ fun BabyCareTab(
                             onClick = { showFeedDialog = true },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("🍼 수유", fontSize = 13.sp)
+                            Text("수유", fontSize = 13.sp)
                         }
                         Button(
                             onClick = { showFoodDialog = true },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("🥣 밥/음식", fontSize = 13.sp)
+                            Text("밥/음식", fontSize = 13.sp)
                         }
                     }
                     Row(
@@ -286,27 +313,27 @@ fun BabyCareTab(
                                 onClick = { onEndSleep(activeSleep) },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("☀️ 깸 기록", fontSize = 13.sp)
+                                Text("깸 기록", fontSize = 13.sp)
                             }
                         } else {
                             OutlinedButton(
                                 onClick = onStartSleep,
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("😴 잠듦", fontSize = 13.sp)
+                                Text("잠듦", fontSize = 13.sp)
                             }
                         }
                         OutlinedButton(
                             onClick = { showDiaperDialog = true },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("🧷 기저귀", fontSize = 13.sp)
+                            Text("기저귀", fontSize = 13.sp)
                         }
                         OutlinedButton(
                             onClick = { showTempDialog = true },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("🌡️ 체온/약", fontSize = 13.sp)
+                            Text("체온/약", fontSize = 13.sp)
                         }
                     }
                 }
@@ -315,10 +342,17 @@ fun BabyCareTab(
 
         // 4. 날짜 선택 & 하루 요약
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
                 Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -327,19 +361,19 @@ fun BabyCareTab(
                     ) {
                         TextButton(onClick = { selectedDate = selectedDate.minusDays(1) }) { Text("‹ 어제") }
                         Text(
-                            text = if (selectedDate == today) "오늘 요약 (${selectedDate})" else "$selectedDate 요약",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
+                            text = if (selectedDate == today) "오늘 요약 ($selectedDate)" else "$selectedDate 요약",
+                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.SemiBold
                         )
                         TextButton(onClick = { selectedDate = selectedDate.plusDays(1) }) { Text("내일 ›") }
                     }
                     Text(
-                        text = "🍼 수유 ${feedCount}회 (${totalFeedMl}ml) · 😴 수면 ${formatMinutesKo(totalSleepMins)} · 💧 소변 ${peeCount} · 💩 대변 ${poopCount}",
-                        style = MaterialTheme.typography.bodySmall
+                        text = "수유 ${feedCount}회 (${totalFeedMl}ml) · 수면 ${formatMinutesKo(totalSleepMins)} · 소변 ${peeCount} · 대변 ${poopCount}",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
                     )
                     if (foodList.isNotEmpty()) {
                         Text(
-                            text = "🥣 먹은 음식: ${foodList.joinToString(", ")}",
+                            text = "먹은 음식: ${foodList.joinToString(", ")}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -368,9 +402,11 @@ fun BabyCareTab(
             items(dateLogs, key = { it.id }) { log ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                    )
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Row(
                         modifier = Modifier

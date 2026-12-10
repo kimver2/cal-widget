@@ -22,6 +22,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -32,6 +33,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -46,11 +48,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.appwidget.updateAll
 import com.calwidget.BuildConfig
+import com.calwidget.R
 import com.calwidget.data.local.CalDatabase
 import com.calwidget.data.local.EventEntity
 import com.calwidget.data.remote.SupabaseSyncRepository
@@ -66,15 +70,47 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 private val CalLightColors = lightColorScheme(
-    primary = Color(0xFF3B82F6),
+    primary = Color(0xFF2563EB),
     onPrimary = Color.White,
+    primaryContainer = Color(0xFFDBEAFE),
+    onPrimaryContainer = Color(0xFF1E3A8A),
+    secondary = Color(0xFF5E554A),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE7E3DC),
+    onSecondaryContainer = Color(0xFF1F1B16),
+    background = Color(0xFFF8F6F2),
+    onBackground = Color(0xFF1F1B16),
+    surface = Color(0xFFF8F6F2),
+    onSurface = Color(0xFF1F1B16),
+    surfaceVariant = Color(0xFFEFECE6),
+    onSurfaceVariant = Color(0xFF5E554A),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFCFBF8),
+    surfaceContainer = Color(0xFFF4F1EB),
+    surfaceContainerHigh = Color(0xFFECE8E0),
+    outlineVariant = Color(0xFFE2DDD4),
 )
 
 private val CalDarkColors = darkColorScheme(
     primary = Color(0xFF60A5FA),
-    onPrimary = Color(0xFF0B1120),
-    background = Color(0xFF0F141D),
-    surface = Color(0xFF151B26),
+    onPrimary = Color(0xFF0F172A),
+    primaryContainer = Color(0xFF1E3A5F),
+    onPrimaryContainer = Color(0xFFDBEAFE),
+    secondary = Color(0xFFA1A1A6),
+    onSecondary = Color(0xFF141415),
+    secondaryContainer = Color(0xFF27272A),
+    onSecondaryContainer = Color(0xFFEDEDED),
+    background = Color(0xFF141415),
+    onBackground = Color(0xFFEDEDED),
+    surface = Color(0xFF141415),
+    onSurface = Color(0xFFEDEDED),
+    surfaceVariant = Color(0xFF232325),
+    onSurfaceVariant = Color(0xFFA1A1A6),
+    surfaceContainerLowest = Color(0xFF19191B),
+    surfaceContainerLow = Color(0xFF19191B),
+    surfaceContainer = Color(0xFF1D1D20),
+    surfaceContainerHigh = Color(0xFF26262A),
+    outlineVariant = Color(0xFF2C2C30),
 )
 
 class MainActivity : ComponentActivity() {
@@ -342,15 +378,18 @@ private fun CalCompanionScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
                 title = {
                     Text(
                         text = when (activeTab) {
                             0 -> "CalWidget"
-                            1 -> "👶 육아 일지"
+                            1 -> "육아 일지"
                             2 -> "전체 일정"
                             else -> "설정 및 동기화"
                         },
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.SemiBold
                     )
                 },
                 actions = {
@@ -379,29 +418,49 @@ private fun CalCompanionScreen(
             )
         },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                 NavigationBarItem(
                     selected = activeTab == 0,
                     onClick = { activeTab = 0 },
-                    icon = { Text("📅", fontSize = 18.sp) },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_nav_calendar),
+                            contentDescription = "캘린더"
+                        )
+                    },
                     label = { Text("캘린더") }
                 )
                 NavigationBarItem(
                     selected = activeTab == 1,
                     onClick = { activeTab = 1 },
-                    icon = { Text("👶", fontSize = 18.sp) },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_nav_baby),
+                            contentDescription = "육아"
+                        )
+                    },
                     label = { Text("육아") }
                 )
                 NavigationBarItem(
                     selected = activeTab == 2,
                     onClick = { activeTab = 2 },
-                    icon = { Text("📝", fontSize = 18.sp) },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_nav_agenda),
+                            contentDescription = "일정"
+                        )
+                    },
                     label = { Text("일정") }
                 )
                 NavigationBarItem(
                     selected = activeTab == 3,
                     onClick = { activeTab = 3 },
-                    icon = { Text("⚙", fontSize = 18.sp) },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_nav_settings),
+                            contentDescription = "설정"
+                        )
+                    },
                     label = { Text("설정") }
                 )
             }
@@ -409,12 +468,14 @@ private fun CalCompanionScreen(
         floatingActionButton = {
             if (activeTab == 0 || activeTab == 2) {
                 FloatingActionButton(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                     onClick = {
                         editingEvent = null
                         createForDate = selectedDate
                     }
                 ) {
-                    Text("+", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text("+", fontSize = 22.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }

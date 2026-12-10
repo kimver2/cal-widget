@@ -5,6 +5,7 @@ import {
   type CalendarKind,
   type CalendarMember,
 } from '@cal-widget/shared';
+import { IconEdit, IconMail, IconPlus, IconUsers } from './Icons.tsx';
 
 interface CalendarBarProps {
   calendars: readonly Calendar[];
@@ -150,7 +151,7 @@ export function CalendarBar({
                   aria-label={`${cal.name} 공유 및 멤버`}
                   title="공유 및 멤버 관리"
                 >
-                  👥
+                  <IconUsers size={13} />
                 </button>
                 {role === 'owner' && (
                   <button
@@ -160,7 +161,7 @@ export function CalendarBar({
                     aria-label={`${cal.name} 편집`}
                     title="캘린더 편집"
                   >
-                    ✎
+                    <IconEdit size={13} />
                   </button>
                 )}
               </div>
@@ -169,10 +170,12 @@ export function CalendarBar({
         </div>
         <div className="cal-bar-actions">
           <button type="button" className="cal-add-btn" onClick={onOpenJoinModal}>
-            📩 초대{pendingInviteCount > 0 ? ` (${pendingInviteCount})` : ''}
+            <IconMail size={13} />
+            <span>초대{pendingInviteCount > 0 ? ` (${pendingInviteCount})` : ''}</span>
           </button>
           <button type="button" className="cal-add-btn" onClick={openCreateModal}>
-            + 캘린더
+            <IconPlus size={13} />
+            <span>캘린더</span>
           </button>
         </div>
       </div>

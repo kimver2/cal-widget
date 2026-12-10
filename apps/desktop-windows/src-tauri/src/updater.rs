@@ -148,6 +148,7 @@ $url = $env:CALWIDGET_DL_URL
 $dst = $env:CALWIDGET_DL_DST
 $expectedSha = $env:CALWIDGET_DL_SHA
 Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri $url -OutFile $dst
+Unblock-File -LiteralPath $dst -ErrorAction SilentlyContinue
 $item = Get-Item -LiteralPath $dst
 if ($item.Length -lt 1048576) {
   Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue

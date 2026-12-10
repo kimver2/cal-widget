@@ -1,5 +1,6 @@
 package com.calwidget.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -83,14 +85,15 @@ fun AgendaTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            label = { Text("일정 제목·메모·장소 검색") },
+            label = { Text("일정 검색") },
             singleLine = true,
+            shape = RoundedCornerShape(10.dp),
             modifier = Modifier.fillMaxWidth()
         )
 
@@ -139,6 +142,11 @@ fun AgendaTab(
                         val accentColor = parseColorHex(ev.colorOverride ?: calendarMap[ev.calendarId]?.color)
                         val calName = calendarMap[ev.calendarId]?.name ?: "내 일정"
                         Card(
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+                            ),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onOpenEditEvent(ev) }
@@ -146,12 +154,12 @@ fun AgendaTab(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .width(4.dp)
+                                        .width(3.dp)
                                         .height(36.dp)
                                         .clip(RoundedCornerShape(2.dp))
                                         .background(accentColor)
@@ -169,12 +177,14 @@ fun AgendaTab(
                                     )
                                     Text(
                                         text = "${formatAgendaDate(ev, item.displayDate)} · $calName",
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFeatureSettings = "tnum"
+                                        ),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     if (!ev.location.isNullOrBlank()) {
                                         Text(
-                                            text = "📍 ${ev.location} (지도 열기)",
+                                            text = "${ev.location} · 지도 열기",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.clickable { openGoogleMaps(context, ev.location) }
@@ -188,7 +198,7 @@ fun AgendaTab(
                         }
                     }
                 }
-                item { Spacer(modifier = Modifier.height(72.dp)) }
+                item { Spacer(modifier = Modifier.height(96.dp)) }
             }
         }
     }

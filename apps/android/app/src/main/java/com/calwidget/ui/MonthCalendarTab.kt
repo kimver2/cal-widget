@@ -1,5 +1,6 @@
 package com.calwidget.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -289,6 +290,9 @@ fun MonthCalendarTab(
                                 Text(
                                     text = cell.date.dayOfMonth.toString(),
                                     fontSize = 11.sp,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFeatureSettings = "tnum"
+                                    ),
                                     fontWeight = if (cell.isToday || isSelected) FontWeight.Bold else FontWeight.Medium,
                                     color = when {
                                         cell.isToday -> MaterialTheme.colorScheme.onPrimary
@@ -433,29 +437,31 @@ fun MonthCalendarTab(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(selectedOccurrences, key = { "${it.event.id}-${it.dateKey}" }) { occ ->
                     val ev = occ.event
                     val accentColor = parseColorHex(ev.colorOverride ?: calendarMap[ev.calendarId]?.color)
                     Card(
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onOpenEditEvent(ev) },
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                        )
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .width(4.dp)
+                                    .width(3.dp)
                                     .height(34.dp)
                                     .clip(RoundedCornerShape(2.dp))
                                     .background(accentColor)

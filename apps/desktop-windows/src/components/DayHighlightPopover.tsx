@@ -1,8 +1,10 @@
 import React from 'react';
+import { IconX } from './Icons.tsx';
 
 interface DayHighlightPopoverProps {
   dateKey: string;
   currentColor: string | null;
+  position: { top: number; left: number };
   onSelectColor: (color: string) => void;
   onClearColor: () => void;
   onClose: () => void;
@@ -31,43 +33,51 @@ function toRgbaTint(hex: string): string {
 export function DayHighlightPopover({
   dateKey,
   currentColor,
+  position,
   onSelectColor,
   onClearColor,
   onClose,
 }: DayHighlightPopoverProps) {
   return (
-    <div className="highlight-popover" onClick={(e) => e.stopPropagation()}>
-      <div className="highlight-header">
-        <span>{dateKey} 배경색</span>
-        <button type="button" className="icon-btn" onClick={onClose} aria-label="닫기">
-          ✕
-        </button>
+    <>
+      <div className="popover-clickaway-backdrop" onClick={onClose} />
+      <div
+        className="highlight-popover"
+        style={{ top: `${position.top}px`, left: `${position.left}px` }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="highlight-header">
+          <span>{dateKey} 배경색</span>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="닫기">
+            <IconX size={14} />
+          </button>
+        </div>
+        <div className="highlight-swatches">
+          {HIGHLIGHT_SWATCHES.map((swatch) => (
+            <button
+              key={swatch}
+              type="button"
+              className={`color-swatch ${currentColor === swatch ? 'selected' : ''}`}
+              style={{ backgroundColor: swatch }}
+              onClick={() => onSelectColor(swatch)}
+              aria-label={`배경색 ${swatch}`}
+            />
+          ))}
+        </div>
+        <div className="highlight-actions">
+          <label className="custom-color-label">
+            직접 선택
+            <input
+              type="color"
+              defaultValue="#4F8EF7"
+              onChange={(e) => onSelectColor(toRgbaTint(e.target.value))}
+            />
+          </label>
+          <button type="button" onClick={onClearColor}>
+            배경 지우기
+          </button>
+        </div>
       </div>
-      <div className="highlight-swatches">
-        {HIGHLIGHT_SWATCHES.map((swatch) => (
-          <button
-            key={swatch}
-            type="button"
-            className={`color-swatch ${currentColor === swatch ? 'selected' : ''}`}
-            style={{ backgroundColor: swatch }}
-            onClick={() => onSelectColor(swatch)}
-            aria-label={`배경색 ${swatch}`}
-          />
-        ))}
-      </div>
-      <div className="highlight-actions">
-        <label className="custom-color-label">
-          직접 선택
-          <input
-            type="color"
-            defaultValue="#4F8EF7"
-            onChange={(e) => onSelectColor(toRgbaTint(e.target.value))}
-          />
-        </label>
-        <button type="button" onClick={onClearColor}>
-          배경 지우기
-        </button>
-      </div>
-    </div>
+    </>
   );
 }
