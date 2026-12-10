@@ -1,6 +1,8 @@
 package com.calwidget.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,8 +14,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -24,9 +29,11 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -37,9 +44,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.calwidget.R
 import com.calwidget.data.local.BabyLogEntity
 import com.calwidget.data.local.BabyProfileEntity
 import java.time.Duration
@@ -340,11 +356,21 @@ fun BabyCareTab(
             }
         }
 
-        // 4. 날짜 선택 & 하루 요약
+        // 4. 날짜 선택 & 하루 요약 (아이콘 타일 + 24시간 리듬 차트 + 월령 비교 그래프)
         item {
+            val benchmark = remember(babyProfile?.birthDate, selectedDate) {
+                getBabyAgeBenchmarkKo(babyProfile?.birthDate, selectedDate)
+            }
+            val feedEval = remember(totalFeedMl, benchmark) {
+                evaluateBabyMetricRange(totalFeedMl, benchmark.feedMinMl, benchmark.feedMaxMl)
+            }
+            val sleepEval = remember(totalSleepMins, benchmark) {
+                evaluateBabyMetricRange(totalSleepMins.toInt(), benchmark.sleepMinMinutes, benchmark.sleepMaxMinutes)
+            }
+
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
                 ),
@@ -352,7 +378,7 @@ fun BabyCareTab(
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -367,17 +393,93 @@ fun BabyCareTab(
                         )
                         TextButton(onClick = { selectedDate = selectedDate.plusDays(1) }) { Text("내일 ›") }
                     }
-                    Text(
-                        text = "수유 ${feedCount}회 (${totalFeedMl}ml) · 수면 ${formatMinutesKo(totalSleepMins)} · 소변 ${peeCount} · 대변 ${poopCount}",
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
-                    )
-                    if (foodList.isNotEmpty()) {
-                        Text(
-                            text = "먹은 음식: ${foodList.joinToString(", ")}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
+
+                    // 귀여운 2x2 파스텔 아이콘 요약 타일
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        BabyStatTile(
+                            modifier = Modifier.weight(1f),
+                            iconRes = R.drawable.ic_baby_bottle,
+                            tintColor = Color(0xFF0EA5E9),
+                            label = "수유",
+                            value = "${totalFeedMl}ml",
+                            subText = "${feedCount}회",
+                        )
+                        BabyStatTile(
+                            modifier = Modifier.weight(1f),
+                            iconRes = R.drawable.ic_baby_moon,
+                            tintColor = Color(0xFF6366F1),
+                            label = "수면",
+                            value = formatMinutesKo(totalSleepMins),
+                            subText = "누적",
                         )
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        BabyStatTile(
+                            modifier = Modifier.weight(1f),
+                            iconRes = R.drawable.ic_baby_diaper,
+                            tintColor = Color(0xFFF59E0B),
+                            label = "기저귀",
+                            value = "${peeCount + poopCount}회",
+                            subText = "소변 $peeCount · 대변 $poopCount",
+                        )
+                        BabyStatTile(
+                            modifier = Modifier.weight(1f),
+                            iconRes = R.drawable.ic_baby_bowl,
+                            tintColor = Color(0xFF10B981),
+                            label = "이유식",
+                            value = "${foodList.size}회",
+                            subText = foodList.firstOrNull() ?: "기록 없음",
+                        )
+                    }
+
+                    if (foodList.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            foodList.forEach { food ->
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color(0xFF10B981).copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.30f))
+                                ) {
+                                    Text(
+                                        text = food,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 24시간 하루 리듬 차트
+                    BabyDayRhythmChart(
+                        dateLogs = dateLogs,
+                        selectedDate = selectedDate,
+                        today = today,
+                        zone = zone
+                    )
+
+                    // 월령별 평균 비교 그래프
+                    BabyBenchmarkSection(
+                        bracketLabel = if (babyProfile != null) benchmark.bracketLabel else "참고 평균",
+                        totalFeedMl = totalFeedMl,
+                        feedMinMl = benchmark.feedMinMl,
+                        feedMaxMl = benchmark.feedMaxMl,
+                        feedEval = feedEval,
+                        totalSleepMins = totalSleepMins.toInt(),
+                        sleepMinMinutes = benchmark.sleepMinMinutes,
+                        sleepMaxMinutes = benchmark.sleepMaxMinutes,
+                        sleepEval = sleepEval
+                    )
                 }
             }
         }
@@ -800,4 +902,463 @@ private fun formatBabyLogTitle(log: BabyLogEntity): String = when (log.category)
     "temp" -> "🌡️ 체온 ${log.temperature?.let { "${it}°C" } ?: ""}".trim()
     "medicine" -> "💊 투약"
     else -> "📝 육아 메모"
+}
+
+private data class BabyAgeBenchmarkKo(
+    val monthsOld: Int,
+    val bracketLabel: String,
+    val feedMinMl: Int,
+    val feedMaxMl: Int,
+    val sleepMinMinutes: Int,
+    val sleepMaxMinutes: Int,
+)
+
+private enum class BabyMetricStatusKo { NONE, LOW, NORMAL, HIGH }
+
+private data class BabyRangeEvalKo(
+    val status: BabyMetricStatusKo,
+    val statusLabel: String,
+    val valueRatio: Float,
+    val minRatio: Float,
+    val maxRatio: Float,
+    val midRatio: Float,
+)
+
+private fun getBabyAgeBenchmarkKo(birthDateStr: String?, targetDate: LocalDate): BabyAgeBenchmarkKo {
+    val monthsOld = runCatching {
+        if (birthDateStr.isNullOrBlank()) return@runCatching 9
+        val birth = LocalDate.parse(birthDateStr.take(10))
+        val diffDays = ChronoUnit.DAYS.between(birth, targetDate).coerceAtLeast(0L)
+        (diffDays / 30.4375).toInt().coerceAtLeast(0)
+    }.getOrDefault(9)
+
+    return when {
+        monthsOld <= 1 -> BabyAgeBenchmarkKo(monthsOld, "생후 0~1개월 평균", 500, 750, 900, 1020)
+        monthsOld <= 3 -> BabyAgeBenchmarkKo(monthsOld, "생후 2~3개월 평균", 700, 950, 840, 960)
+        monthsOld <= 5 -> BabyAgeBenchmarkKo(monthsOld, "생후 4~5개월 평균", 800, 1000, 840, 900)
+        monthsOld <= 8 -> BabyAgeBenchmarkKo(monthsOld, "생후 6~8개월 평균", 700, 900, 810, 870)
+        monthsOld <= 11 -> BabyAgeBenchmarkKo(monthsOld, "생후 9~11개월 평균", 550, 750, 780, 840)
+        monthsOld <= 17 -> BabyAgeBenchmarkKo(monthsOld, "생후 12~17개월 평균", 400, 550, 750, 810)
+        else -> BabyAgeBenchmarkKo(monthsOld, "생후 18개월+ 평균", 350, 500, 690, 780)
+    }
+}
+
+private fun evaluateBabyMetricRange(value: Int, min: Int, max: Int): BabyRangeEvalKo {
+    val (status, label) = when {
+        value <= 0 -> BabyMetricStatusKo.NONE to "기록 대기"
+        value < min -> BabyMetricStatusKo.LOW to "평균보다 조금 적음"
+        value <= max -> BabyMetricStatusKo.NORMAL to "또래 평균 범위"
+        else -> BabyMetricStatusKo.HIGH to "평균보다 넉넉함"
+    }
+    val chartMax = maxOf(
+        ((kotlin.math.ceil(max * 1.35 / 50.0) * 50.0).toInt()),
+        ((kotlin.math.ceil(value * 1.12 / 50.0) * 50.0).toInt()),
+        100
+    ).toFloat()
+    fun ratio(v: Float) = (v / chartMax).coerceIn(0f, 1f)
+    return BabyRangeEvalKo(
+        status = status,
+        statusLabel = label,
+        valueRatio = ratio(value.toFloat()),
+        minRatio = ratio(min.toFloat()),
+        maxRatio = ratio(max.toFloat()),
+        midRatio = ratio((min + max) / 2f),
+    )
+}
+
+@Composable
+private fun BabyStatTile(
+    modifier: Modifier = Modifier,
+    iconRes: Int,
+    tintColor: Color,
+    label: String,
+    value: String,
+    subText: String,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = tintColor.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, tintColor.copy(alpha = 0.24f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(tintColor.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(id = iconRes),
+                    contentDescription = label,
+                    tint = Color.Unspecified,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BabyDayRhythmChart(
+    dateLogs: List<BabyLogEntity>,
+    selectedDate: LocalDate,
+    today: LocalDate,
+    zone: ZoneId,
+) {
+    val nowTime = remember(selectedDate) { Instant.now().atZone(zone).toLocalTime() }
+    val nowMinute = nowTime.hour * 60 + nowTime.minute
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "24시간 하루 리듬",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RhythmLegendDot(Color(0xFF0EA5E9), "수유")
+                    RhythmLegendDot(Color(0xFF6366F1), "수면")
+                    RhythmLegendDot(Color(0xFF10B981), "이유식")
+                    RhythmLegendDot(Color(0xFFF59E0B), "기저귀")
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                val trackBg = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val radius = CornerRadius(14f, 14f)
+                    drawRoundRect(color = trackBg, cornerRadius = radius)
+                    // 밤 시간대 음영 (0~6시, 20~24시)
+                    drawRect(
+                        color = Color(0xFF6366F1).copy(alpha = 0.08f),
+                        topLeft = Offset.Zero,
+                        size = Size(w * 0.25f, h)
+                    )
+                    drawRect(
+                        color = Color(0xFF6366F1).copy(alpha = 0.08f),
+                        topLeft = Offset(w * (20f / 24f), 0f),
+                        size = Size(w * (4f / 24f), h)
+                    )
+
+                    // 수면 구간 블록
+                    dateLogs.filter { it.category == "sleep" }.forEach { log ->
+                        val startTime = runCatching { Instant.parse(log.startedAt).atZone(zone) }.getOrNull() ?: return@forEach
+                        val startMin = (startTime.hour * 60 + startTime.minute).toFloat()
+                        val endMin = if (log.endedAt != null) {
+                            val endZoned = runCatching { Instant.parse(log.endedAt).atZone(zone) }.getOrNull()
+                            if (endZoned != null && endZoned.toLocalDate() == selectedDate) {
+                                (endZoned.hour * 60 + endZoned.minute).toFloat()
+                            } else 1440f
+                        } else {
+                            if (selectedDate == today) maxOf(startMin + 15f, nowMinute.toFloat()) else minOf(1440f, startMin + 60f)
+                        }
+                        val clampedEnd = endMin.coerceIn(startMin + 15f, 1440f)
+                        val left = (startMin / 1440f) * w
+                        val spanW = maxOf(6f, ((clampedEnd - startMin) / 1440f) * w)
+                        drawRoundRect(
+                            color = Color(0xFF6366F1).copy(alpha = if (log.endedAt == null) 0.65f else 0.45f),
+                            topLeft = Offset(left, h * 0.18f),
+                            size = Size(spanW, h * 0.64f),
+                            cornerRadius = CornerRadius(8f, 8f)
+                        )
+                    }
+
+                    // 수유/이유식/기저귀 포인트 마커
+                    dateLogs.filter { it.category != "sleep" }.forEach { log ->
+                        val t = runCatching { Instant.parse(log.startedAt).atZone(zone) }.getOrNull() ?: return@forEach
+                        val minute = (t.hour * 60 + t.minute).toFloat()
+                        val cx = ((minute / 1440f) * w).coerceIn(8f, w - 8f)
+                        val color = when (log.category) {
+                            "feed" -> Color(0xFF0EA5E9)
+                            "food" -> Color(0xFF10B981)
+                            "diaper" -> Color(0xFFF59E0B)
+                            else -> Color(0xFFEF4444)
+                        }
+                        drawCircle(color = Color.White.copy(alpha = 0.9f), radius = 8.5f, center = Offset(cx, h / 2f))
+                        drawCircle(color = color, radius = 6.2f, center = Offset(cx, h / 2f))
+                    }
+                }
+                if (dateLogs.isEmpty()) {
+                    Text(
+                        text = "기록이 쌓이면 하루 리듬이 채워져요",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                listOf("0시", "6시", "12시", "18시", "24시").forEach { tick ->
+                    Text(
+                        text = tick,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RhythmLegendDot(color: Color, label: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 10.sp
+        )
+    }
+}
+
+@Composable
+private fun BabyBenchmarkSection(
+    bracketLabel: String,
+    totalFeedMl: Int,
+    feedMinMl: Int,
+    feedMaxMl: Int,
+    feedEval: BabyRangeEvalKo,
+    totalSleepMins: Int,
+    sleepMinMinutes: Int,
+    sleepMaxMinutes: Int,
+    sleepEval: BabyRangeEvalKo,
+) {
+    val sleepRangeText = remember(sleepMinMinutes, sleepMaxMinutes) {
+        fun fmtH(m: Int): String = if (m % 60 == 0) "${m / 60}" else String.format("%.1f", m / 60.0)
+        "평균 ${fmtH(sleepMinMinutes)}~${fmtH(sleepMaxMinutes)}시간"
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "또래 평균과 비교",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                ) {
+                    Text(
+                        text = bracketLabel,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            BabyRangeComparisonRow(
+                iconRes = R.drawable.ic_baby_bottle,
+                title = "하루 수유량",
+                rangeHint = "평균 ${feedMinMl}~${feedMaxMl}ml",
+                valueText = "${totalFeedMl}ml",
+                barColor = Color(0xFF0EA5E9),
+                eval = feedEval
+            )
+
+            BabyRangeComparisonRow(
+                iconRes = R.drawable.ic_baby_moon,
+                title = "하루 수면",
+                rangeHint = sleepRangeText,
+                valueText = formatMinutesKo(totalSleepMins.toLong()),
+                barColor = Color(0xFF6366F1),
+                eval = sleepEval
+            )
+
+            Text(
+                text = "※ 일반적인 월령별 참고 평균이며 아이마다 차이가 있을 수 있어요.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 10.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun BabyRangeComparisonRow(
+    iconRes: Int,
+    title: String,
+    rangeHint: String,
+    valueText: String,
+    barColor: Color,
+    eval: BabyRangeEvalKo,
+) {
+    val (pillBg, pillFg) = when (eval.status) {
+        BabyMetricStatusKo.NONE -> Color(0xFF94A3B8).copy(alpha = 0.16f) to MaterialTheme.colorScheme.onSurfaceVariant
+        BabyMetricStatusKo.LOW -> Color(0xFFF59E0B).copy(alpha = 0.16f) to Color(0xFFD97706)
+        BabyMetricStatusKo.NORMAL -> Color(0xFF10B981).copy(alpha = 0.16f) to Color(0xFF059669)
+        BabyMetricStatusKo.HIGH -> Color(0xFF0EA5E9).copy(alpha = 0.16f) to Color(0xFF0284C7)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    painter = painterResource(id = iconRes),
+                    contentDescription = title,
+                    tint = Color.Unspecified,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "($rangeHint)",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = valueText,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold
+                )
+                Surface(shape = RoundedCornerShape(999.dp), color = pillBg) {
+                    Text(
+                        text = eval.statusLabel,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = pillFg,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+        }
+
+        val trackBg = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(14.dp)
+        ) {
+            val w = size.width
+            val h = size.height
+            val radius = CornerRadius(h / 2f, h / 2f)
+            drawRoundRect(color = trackBg, cornerRadius = radius)
+
+            // 또래 평균 범위 밴드
+            val rangeLeft = eval.minRatio * w
+            val rangeWidth = ((eval.maxRatio - eval.minRatio) * w).coerceAtLeast(4f)
+            drawRect(
+                color = Color(0xFF10B981).copy(alpha = 0.24f),
+                topLeft = Offset(rangeLeft, 0f),
+                size = Size(rangeWidth, h)
+            )
+
+            // 평균 중앙 점선
+            val midX = eval.midRatio * w
+            drawLine(
+                color = Color(0xFF059669).copy(alpha = 0.75f),
+                start = Offset(midX, 0f),
+                end = Offset(midX, h),
+                strokeWidth = 2f,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 4f), 0f)
+            )
+
+            // 우리 아기 실제 기록 바
+            if (eval.valueRatio > 0f) {
+                val fillW = (eval.valueRatio * w).coerceAtLeast(h)
+                drawRoundRect(
+                    color = barColor,
+                    topLeft = Offset.Zero,
+                    size = Size(fillW, h),
+                    cornerRadius = radius
+                )
+            }
+        }
+    }
 }

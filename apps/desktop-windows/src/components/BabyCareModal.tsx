@@ -1,14 +1,23 @@
 import React, { useMemo, useState } from 'react';
 import {
   activeRecords,
+  buildBabyDayRhythm,
   buildBabyMilestonesAndVaccines,
+  evaluateBabyMetricAgainstRange,
   formatBabyAgeLabel,
+  getBabyAgeBenchmark,
   summarizeBabyLogsForDate,
   toLocalDateKey,
   type BabyLog,
   type BabyProfile,
   type DiaperKind,
 } from '@cal-widget/shared';
+import {
+  IconBabyBottle,
+  IconBabyBowl,
+  IconBabyDiaper,
+  IconBabyMoon,
+} from './BabyIcons.tsx';
 import { IconBaby, IconChevronLeft, IconChevronRight, IconX } from './Icons.tsx';
 
 interface BabyCareModalProps {
@@ -155,6 +164,47 @@ export function BabyCareModal({
   const ageLabel = activeProfile
     ? formatBabyAgeLabel(activeProfile.name, activeProfile.birth_date, todayKey)
     : null;
+
+  const rhythm = useMemo(
+    () => buildBabyDayRhythm(logs, selectedDateKey),
+    [logs, selectedDateKey]
+  );
+
+  const benchmark = useMemo(
+    () => getBabyAgeBenchmark(activeProfile?.birth_date ?? '2026-02-11', selectedDateKey),
+    [activeProfile?.birth_date, selectedDateKey]
+  );
+
+  const feedEval = useMemo(
+    () =>
+      evaluateBabyMetricAgainstRange(
+        summary.totalFeedMl,
+        benchmark.feedMinMl,
+        benchmark.feedMaxMl
+      ),
+    [summary.totalFeedMl, benchmark.feedMinMl, benchmark.feedMaxMl]
+  );
+
+  const sleepEval = useMemo(
+    () =>
+      evaluateBabyMetricAgainstRange(
+        summary.totalSleepMinutes,
+        benchmark.sleepMinMinutes,
+        benchmark.sleepMaxMinutes
+      ),
+    [summary.totalSleepMinutes, benchmark.sleepMinMinutes, benchmark.sleepMaxMinutes]
+  );
+
+  const formatHoursRange = (minMins: number, maxMins: number): string => {
+    const fmt = (m: number) => (m / 60).toFixed(1).replace(/\.0$/, '');
+    return `${fmt(minMins)}~${fmt(maxMins)}시간`;
+  };
+
+  const formatSleepTotal = (mins: number): string => {
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return h > 0 ? `${h}시간 ${m}분` : `${m}분`;
+  };
 
   const resolveRecordIso = (): string => {
     if (useCurrentTime) return new Date().toISOString();
@@ -519,33 +569,205 @@ export function BabyCareModal({
               </div>
 
               <div className="baby-stat-grid">
-                <div className="baby-stat-box">
+                <div className="baby-stat-box baby-stat-feed">
+                  <span className="baby-stat-icon-badge baby-badge-feed">
+                    <IconBabyBottle size={18} />
+                  </span>
                   <span className="field-label">수유</span>
-                  <strong className="tabular-num">{summary.feedCount}회</strong>
-                  <span className="field-hint tabular-num">{summary.totalFeedMl}ml</span>
+                  <strong className="tabular-num">{summary.totalFeedMl}ml</strong>
+                  <span className="field-hint tabular-num">{summary.feedCount}회</span>
                 </div>
-                <div className="baby-stat-box">
+                <div className="baby-stat-box baby-stat-sleep">
+                  <span className="baby-stat-icon-badge baby-badge-sleep">
+                    <IconBabyMoon size={18} />
+                  </span>
                   <span className="field-label">수면</span>
                   <strong className="tabular-num">
                     {Math.floor(summary.totalSleepMinutes / 60)}h {summary.totalSleepMinutes % 60}m
                   </strong>
                   <span className="field-hint">누적</span>
                 </div>
-                <div className="baby-stat-box">
-                  <span className="field-label">소변</span>
-                  <strong className="tabular-num">{summary.peeCount}회</strong>
-                  <span className="field-hint">기저귀</span>
+                <div className="baby-stat-box baby-stat-diaper">
+                  <span className="baby-stat-icon-badge baby-badge-diaper">
+                    <IconBabyDiaper size={18} />
+                  </span>
+                  <span className="field-label">기저귀</span>
+                  <strong className="tabular-num">
+                    {summary.peeCount + summary.poopCount}회
+                  </strong>
+                  <span className="field-hint tabular-num">
+                    소{summary.peeCount} · 대{summary.poopCount}
+                  </span>
                 </div>
-                <div className="baby-stat-box">
-                  <span className="field-label">대변</span>
-                  <strong className="tabular-num">{summary.poopCount}회</strong>
-                  <span className="field-hint">기저귀</span>
+                <div className="baby-stat-box baby-stat-food">
+                  <span className="baby-stat-icon-badge baby-badge-food">
+                    <IconBabyBowl size={18} />
+                  </span>
+                  <span className="field-label">이유식</span>
+                  <strong className="tabular-num">{summary.foodItems.length}회</strong>
+                  <span className="field-hint baby-food-preview">
+                    {summary.foodItems.length > 0 ? summary.foodItems[0] : '기록 없음'}
+                  </span>
                 </div>
               </div>
 
               {summary.foodItems.length > 0 && (
-                <div className="field-hint">먹은 음식: {summary.foodItems.join(', ')}</div>
+                <div className="baby-food-chips">
+                  {summary.foodItems.map((item, idx) => (
+                    <span key={`${item}-${idx}`} className="baby-food-chip">
+                      {item}
+                    </span>
+                  ))}
+                </div>
               )}
+
+              {/* 24시간 하루 리듬 차트 */}
+              <div className="baby-rhythm-box">
+                <div className="baby-card-row">
+                  <span className="field-label">24시간 하루 리듬</span>
+                  <div className="baby-rhythm-legend">
+                    <span>
+                      <i className="dot-feed" />
+                      수유
+                    </span>
+                    <span>
+                      <i className="dot-sleep" />
+                      수면
+                    </span>
+                    <span>
+                      <i className="dot-food" />
+                      이유식
+                    </span>
+                    <span>
+                      <i className="dot-diaper" />
+                      기저귀
+                    </span>
+                  </div>
+                </div>
+                <div className="baby-rhythm-track" role="img" aria-label="24시간 아기 하루 리듬">
+                  <div className="baby-rhythm-night" style={{ left: '0%', width: '25%' }} />
+                  <div className="baby-rhythm-night" style={{ left: '83.33%', width: '16.67%' }} />
+                  {rhythm.sleepSpans.map((span) => {
+                    const leftPct = (span.startMinute / 1440) * 100;
+                    const widthPct = Math.max(1.2, ((span.endMinute - span.startMinute) / 1440) * 100);
+                    return (
+                      <div
+                        key={span.id}
+                        className={`baby-rhythm-sleep ${span.isOngoing ? 'ongoing' : ''}`}
+                        style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                        title={span.label}
+                      />
+                    );
+                  })}
+                  {rhythm.points.map((pt) => {
+                    const leftPct = Math.min(98.5, Math.max(1.5, (pt.minute / 1440) * 100));
+                    return (
+                      <span
+                        key={pt.id}
+                        className={`baby-rhythm-dot cat-${pt.category}`}
+                        style={{ left: `${leftPct}%` }}
+                        title={pt.label}
+                      />
+                    );
+                  })}
+                  {rhythm.sleepSpans.length === 0 && rhythm.points.length === 0 && (
+                    <span className="baby-rhythm-empty">기록이 쌓이면 하루 리듬이 그려져요</span>
+                  )}
+                </div>
+                <div className="baby-rhythm-axis tabular-num">
+                  <span>0시</span>
+                  <span>6시</span>
+                  <span>12시</span>
+                  <span>18시</span>
+                  <span>24시</span>
+                </div>
+              </div>
+
+              {/* 월령별 평균 비교 그래프 */}
+              <div className="baby-benchmark-box">
+                <div className="baby-card-row">
+                  <span className="field-label">또래 평균과 비교</span>
+                  <span className="baby-age-badge tabular-num">
+                    {activeProfile ? benchmark.bracketLabel : '참고 평균'}
+                  </span>
+                </div>
+
+                <div className="baby-bench-item">
+                  <div className="baby-bench-header">
+                    <span className="baby-bench-title">
+                      <IconBabyBottle size={15} />
+                      <span>하루 수유량</span>
+                      <span className="field-hint tabular-num">
+                        (평균 {benchmark.feedMinMl}~{benchmark.feedMaxMl}ml)
+                      </span>
+                    </span>
+                    <span className="baby-bench-right">
+                      <strong className="tabular-num">{summary.totalFeedMl}ml</strong>
+                      <span className={`baby-bench-pill status-${feedEval.status}`}>
+                        {feedEval.statusLabel}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="baby-bench-track">
+                    <div
+                      className="baby-bench-range"
+                      style={{
+                        left: `${feedEval.minRatio * 100}%`,
+                        width: `${(feedEval.maxRatio - feedEval.minRatio) * 100}%`,
+                      }}
+                    />
+                    <div
+                      className="baby-bench-mid"
+                      style={{ left: `${feedEval.midRatio * 100}%` }}
+                    />
+                    <div
+                      className="baby-bench-fill fill-feed"
+                      style={{ width: `${feedEval.valueRatio * 100}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div className="baby-bench-item">
+                  <div className="baby-bench-header">
+                    <span className="baby-bench-title">
+                      <IconBabyMoon size={15} />
+                      <span>하루 수면</span>
+                      <span className="field-hint tabular-num">
+                        (평균 {formatHoursRange(benchmark.sleepMinMinutes, benchmark.sleepMaxMinutes)})
+                      </span>
+                    </span>
+                    <span className="baby-bench-right">
+                      <strong className="tabular-num">
+                        {formatSleepTotal(summary.totalSleepMinutes)}
+                      </strong>
+                      <span className={`baby-bench-pill status-${sleepEval.status}`}>
+                        {sleepEval.statusLabel}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="baby-bench-track">
+                    <div
+                      className="baby-bench-range"
+                      style={{
+                        left: `${sleepEval.minRatio * 100}%`,
+                        width: `${(sleepEval.maxRatio - sleepEval.minRatio) * 100}%`,
+                      }}
+                    />
+                    <div
+                      className="baby-bench-mid"
+                      style={{ left: `${sleepEval.midRatio * 100}%` }}
+                    />
+                    <div
+                      className="baby-bench-fill fill-sleep"
+                      style={{ width: `${sleepEval.valueRatio * 100}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div className="baby-bench-note">
+                  ※ 일반적인 월령별 참고 평균이며 아이마다 차이가 있어요.
+                </div>
+              </div>
             </section>
 
             <section className="baby-card baby-timeline-card">

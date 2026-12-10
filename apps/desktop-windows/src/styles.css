@@ -1205,8 +1205,8 @@ button.danger-btn {
 
 /* Baby Care 2-Column Dashboard */
 .baby-modal {
-  width: min(760px, 96vw);
-  max-height: 90vh;
+  width: min(840px, 96vw);
+  max-height: 92vh;
 }
 
 .baby-modal-title {
@@ -1306,17 +1306,327 @@ button.danger-btn {
 .baby-stat-box {
   background: var(--input-bg);
   border: 1px solid var(--divider);
-  border-radius: 8px;
+  border-radius: 10px;
   padding: 8px 6px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
+  text-align: center;
 }
 
 .baby-stat-box strong {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
+}
+
+.baby-stat-feed {
+  background: rgba(14, 165, 233, 0.08);
+  border-color: rgba(14, 165, 233, 0.24);
+}
+
+.baby-stat-sleep {
+  background: rgba(99, 102, 241, 0.08);
+  border-color: rgba(99, 102, 241, 0.24);
+}
+
+.baby-stat-diaper {
+  background: rgba(245, 158, 11, 0.08);
+  border-color: rgba(245, 158, 11, 0.24);
+}
+
+.baby-stat-food {
+  background: rgba(16, 185, 129, 0.08);
+  border-color: rgba(16, 185, 129, 0.24);
+}
+
+.baby-stat-icon-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.baby-badge-feed {
+  background: rgba(14, 165, 233, 0.16);
+}
+
+.baby-badge-sleep {
+  background: rgba(99, 102, 241, 0.16);
+}
+
+.baby-badge-diaper {
+  background: rgba(245, 158, 11, 0.16);
+}
+
+.baby-badge-food {
+  background: rgba(16, 185, 129, 0.16);
+}
+
+.baby-food-preview {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.baby-food-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.baby-food-chip {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  color: var(--text-primary);
+}
+
+/* 24-hour rhythm chart */
+.baby-rhythm-box {
+  background: var(--input-bg);
+  border: 1px solid var(--divider);
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.baby-rhythm-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.baby-rhythm-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.baby-rhythm-legend i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+}
+
+.baby-rhythm-legend .dot-feed {
+  background: #0ea5e9;
+}
+
+.baby-rhythm-legend .dot-sleep {
+  background: #6366f1;
+  border-radius: 2px;
+}
+
+.baby-rhythm-legend .dot-food {
+  background: #10b981;
+}
+
+.baby-rhythm-legend .dot-diaper {
+  background: #f59e0b;
+}
+
+.baby-rhythm-track {
+  position: relative;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid var(--divider);
+  overflow: hidden;
+}
+
+.baby-rhythm-night {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(99, 102, 241, 0.08);
+}
+
+.baby-rhythm-sleep {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  border-radius: 5px;
+  background: rgba(99, 102, 241, 0.45);
+  border: 1px solid rgba(99, 102, 241, 0.72);
+}
+
+.baby-rhythm-sleep.ongoing {
+  background: rgba(99, 102, 241, 0.62);
+}
+
+.baby-rhythm-dot {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+}
+
+.baby-rhythm-dot.cat-feed {
+  background: #0ea5e9;
+}
+
+.baby-rhythm-dot.cat-food {
+  background: #10b981;
+}
+
+.baby-rhythm-dot.cat-diaper {
+  background: #f59e0b;
+}
+
+.baby-rhythm-dot.cat-temp,
+.baby-rhythm-dot.cat-medicine,
+.baby-rhythm-dot.cat-memo {
+  background: #ef4444;
+}
+
+.baby-rhythm-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.baby-rhythm-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+/* Age benchmark comparison */
+.baby-benchmark-box {
+  background: var(--input-bg);
+  border: 1px solid var(--divider);
+  border-radius: 10px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.baby-age-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.12);
+  color: var(--accent);
+}
+
+.baby-bench-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.baby-bench-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.baby-bench-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 500;
+}
+
+.baby-bench-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.baby-bench-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+
+.baby-bench-pill.status-none {
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--text-muted);
+}
+
+.baby-bench-pill.status-low {
+  background: rgba(245, 158, 11, 0.16);
+  color: #d97706;
+}
+
+.baby-bench-pill.status-normal {
+  background: rgba(16, 185, 129, 0.16);
+  color: #059669;
+}
+
+.baby-bench-pill.status-high {
+  background: rgba(14, 165, 233, 0.16);
+  color: #0284c7;
+}
+
+.baby-bench-track {
+  position: relative;
+  height: 12px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+}
+
+.baby-bench-range {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(16, 185, 129, 0.24);
+  border-left: 1px dashed rgba(16, 185, 129, 0.7);
+  border-right: 1px dashed rgba(16, 185, 129, 0.7);
+}
+
+.baby-bench-mid {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: 1px;
+  border-left: 1px dashed rgba(5, 150, 105, 0.75);
+}
+
+.baby-bench-fill {
+  position: relative;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 180ms ease;
+}
+
+.baby-bench-fill.fill-feed {
+  background: #0ea5e9;
+}
+
+.baby-bench-fill.fill-sleep {
+  background: #6366f1;
+}
+
+.baby-bench-note {
+  font-size: 10px;
+  color: var(--text-muted);
 }
 
 .baby-timeline-card {
