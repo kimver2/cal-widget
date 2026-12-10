@@ -612,18 +612,6 @@ private fun CalCompanionScreen(
                             onWidgetRefresh()
                         }
                     },
-                    onDeleteCalendar = { cal ->
-                        scope.launch {
-                            repo.softDeleteCalendar(cal)
-                                .onSuccess {
-                                    onWidgetRefresh()
-                                    snackbarHostState.showSnackbar("'${cal.name}' 캘린더를 삭제했습니다.")
-                                }
-                                .onFailure { err ->
-                                    snackbarHostState.showSnackbar(err.message ?: "캘린더 삭제에 실패했습니다.")
-                                }
-                        }
-                    },
                     onCreateCalendar = { name, color, kind ->
                         scope.launch {
                             repo.createCalendar(name, color, kind)
