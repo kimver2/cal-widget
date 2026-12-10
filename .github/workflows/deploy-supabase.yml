@@ -70,7 +70,7 @@ jobs:
             printf 'INTERNAL_CRON_SECRET=%s\n' "$INTERNAL_CRON_SECRET" >> "$ENV_FILE"
           fi
           if [ -s "$ENV_FILE" ]; then
-            supabase secrets set --project-ref "$SUPABASE_PROJECT_REF" --env-file "$ENV_FILE"
+            supabase secrets set --yes --project-ref "$SUPABASE_PROJECT_REF" --env-file "$ENV_FILE"
           fi
 
       - name: Deploy Edge Functions
