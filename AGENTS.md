@@ -31,6 +31,14 @@
   - 새로운 외부 라이브러리나 패키지를 설치하기 전에 반드시 사용자에게 먼저 확인받습니다.
   - 코드 변경 후에는 `cal-verify` 스킬 절차에 따라 관련 테스트(`npm test`)와 타입체크(`npm run typecheck`) 등으로 검증합니다.
 
-## 3. 프로젝트 참고 문서
+## 3. 자동 배포 및 CI/CD 운영 원칙
+
+- 사용자가 별도로 보류를 요청하지 않는 한, 기능 추가·수정 및 `cal-verify` 검증을 마친 뒤 **커밋 → `git push` → GitHub Actions 자동 빌드/배포 확인**까지 자동으로 완료합니다.
+- `main` 브랜치 푸시 시 `.github/workflows/build.yml`이 Windows(`.exe`/`.msi`) 및 Android(`.apk`) 아티팩트를 자동 빌드합니다.
+- `supabase/**` 경로가 변경되면 `.github/workflows/deploy-supabase.yml`이 Edge Functions(`push-sync-notify`, `cleanup-expired-attachments`) 및 DB 마이그레이션(`SUPABASE_DB_PASSWORD` 시크릿 설정 시)을 자동 배포합니다.
+- `supabase/**`, 공유 헬퍼, 인증·보안 관련 코드를 변경할 때는 배포 전 `cal-security-review` 체크리스트를 함께 점검합니다.
+- `.env`, `google-services.json`, 서비스 계정 JSON, Access Token 등 비밀정보는 절대 커밋하거나 로그에 출력하지 않습니다.
+
+## 4. 프로젝트 참고 문서
 - 전체 아키텍처, 기술 스택, 동기화 설계 및 결정 사항: `DESIGN.md`
 - 레포지토리 구조: `README.md` (`packages/shared`, `apps/desktop-windows`, `apps/android`, `supabase`)
