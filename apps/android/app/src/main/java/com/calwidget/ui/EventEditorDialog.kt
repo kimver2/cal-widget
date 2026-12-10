@@ -64,6 +64,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.horizontalScroll
+import com.calwidget.data.CalendarFeatures
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.calwidget.data.local.CalendarEntity
@@ -264,6 +267,28 @@ fun EventEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    CalendarFeatures.EVENT_CATEGORY_PRESETS.forEach { preset ->
+                        FilterChip(
+                            selected = title.startsWith(preset.icon),
+                            onClick = { title = CalendarFeatures.applyCategoryPresetToTitle(title, preset.icon) },
+                            label = {
+                                Text(
+                                    text = "${preset.icon} ${preset.label}",
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        )
+                    }
+                }
 
                 if (calendars.isNotEmpty()) {
                     Text("캘린더", style = MaterialTheme.typography.labelMedium)

@@ -9,6 +9,7 @@ import {
   canDeleteCalendar,
   classifyAttachmentUrl,
   computeAttachmentExpiryIso,
+  duplicateEventByDays,
   expandEventsWithExceptions,
   getKoreanHoliday,
   getLunarDate,
@@ -16,7 +17,9 @@ import {
   mergeDeltaRecords,
   parseQuickEventInput,
   resolveEventColor,
+  shiftEventByDays,
   shouldApplyRemoteRecord,
+  summarizeBabyLogsForDate,
   toLocalDateKey,
   type BabyLog,
   type BabyProfile,
@@ -26,6 +29,7 @@ import {
   type CalendarMember,
   type EventAttachment,
   type EventOccurrence,
+  type ParsedIcsEvent,
   type UserPreferences,
 } from '@cal-widget/shared';
 import {
@@ -84,6 +88,14 @@ import { useLocalReminders } from './hooks/useLocalReminders.ts';
 import { useBabyReminders } from './hooks/useBabyReminders.ts';
 import { BabyCareModal } from './components/BabyCareModal.tsx';
 import { CalendarBar } from './components/CalendarBar.tsx';
+import {
+  DDayBanner,
+  EventSearchModal,
+  IcsToolbarButtons,
+  SelectedDateBabyCard,
+  WeekTimelineView,
+  YearMonthPickerPopover,
+} from './components/CalendarExtras.tsx';
 import { DayHighlightPopover } from './components/DayHighlightPopover.tsx';
 import {
   IconBaby,
@@ -242,6 +254,11 @@ export function App() {
   const now = new Date();
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth() + 1);
+  const [selectedDateKey, setSelectedDateKey] = useState(() => toLocalDateKey(now));
+  const [calendarViewMode, setCalendarViewMode] = useState<'month' | 'week'>('month');
+  const [showYmPicker, setShowYmPicker] = useState(false);
+  const [showSearchModal, setShowSearchModal] = useState(false);
+  const [babyModalInitialDate, setBabyModalInitialDate] = useState<string | null>(null);
   const [pinned, setPinned] = useState(true);
   const [locked, setLocked] = useState(false);
   const [autostartEnabled, setAutostartEnabled] = useState(true);
@@ -876,6 +893,66 @@ export function App() {
       });
       if (saved) setEvents((prev) => mergeDeltaRecords(prev, [saved]));
     }
+  };
+
+  const handleShiftEvent = async (ev: CalendarEvent, deltaDays: number) => {
+    const updated = shiftEventByDays(ev, deltaDays, userId);
+    setEvents((prev) => mergeDeltaRecords(prev, [updated]));
+    if (userId) {
+      const saved = await upsertEvent(updated).catch((err) => {
+        console.error(err);
+        return null;
+      });
+      if (saved) setEvents((prev) => mergeDeltaRecords(prev, [saved]));
+    }
+  };
+
+  const handleDuplicateEvent = async (ev: CalendarEvent, deltaDays: number) => {
+    const copied = duplicateEventByDays(ev, deltaDays, crypto.randomUUID(), userId);
+    setEvents((prev) => mergeDeltaRecords(prev, [copied]));
+    if (userId) {
+      const saved = await upsertEvent(copied).catch((err) => {
+        console.error(err);
+        return null;
+      });
+      if (saved) setEvents((prev) => mergeDeltaRecords(prev, [saved]));
+    }
+  };
+
+  const handleImportIcsEvents = async (parsed: ParsedIcsEvent[]): Promise<number> => {
+    const targetCal = primaryWritableCalendar ?? createLocalDefaultCalendar();
+    const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Seoul';
+    const nowIso = new Date().toISOString();
+    const createdList: CalendarEvent[] = parsed.map((p) =>
+      buildCalendarEvent({
+        id: crypto.randomUUID(),
+        calendarId: targetCal.id,
+        userId: userId ?? 'local',
+        title: p.title,
+        description: p.description,
+        location: p.location,
+        startAt: p.start_at,
+        endAt: p.end_at,
+        isAllDay: p.is_all_day,
+        timezone: p.is_all_day ? 'UTC' : localTz,
+        rrule: p.rrule,
+        nowIso,
+      })
+    );
+    setEvents((prev) => mergeDeltaRecords(prev, createdList));
+    if (userId) {
+      await Promise.all(createdList.map((ev) => upsertEvent(ev).catch(console.error)));
+    }
+    return createdList.length;
+  };
+
+  const jumpToDateKey = (dateKey: string) => {
+    const [y, m] = dateKey.split('-').map(Number);
+    if (y && m) {
+      setViewYear(y);
+      setViewMonth(m);
+    }
+    setSelectedDateKey(dateKey);
   };
 
   const activeAttachmentEventIds = useMemo(() => {
@@ -1523,6 +1600,7 @@ export function App() {
       onClick={() => {
         setHighlightPicker(null);
         setShowSettings(false);
+        setShowYmPicker(false);
       }}
     >
       <header className="widget-toolbar" data-tauri-drag-region>
@@ -1530,9 +1608,28 @@ export function App() {
           <button type="button" onClick={handlePrevMonth} aria-label="이전 달">
             <IconChevronLeft size={15} />
           </button>
-          <span className="month-title">
-            {viewYear}년 {viewMonth}월
-          </span>
+          <div className="ym-picker-anchor" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="month-title month-title-btn"
+              onClick={() => setShowYmPicker((v) => !v)}
+              title="연/월 빠른 이동"
+            >
+              {viewYear}년 {viewMonth}월 ▾
+            </button>
+            {showYmPicker && (
+              <YearMonthPickerPopover
+                viewYear={viewYear}
+                viewMonth={viewMonth}
+                onSelect={(y, m) => {
+                  setViewYear(y);
+                  setViewMonth(m);
+                  setSelectedDateKey(`${y}-${String(m).padStart(2, '0')}-01`);
+                }}
+                onClose={() => setShowYmPicker(false)}
+              />
+            )}
+          </div>
           <button type="button" onClick={handleNextMonth} aria-label="다음 달">
             <IconChevronRight size={15} />
           </button>
@@ -1543,17 +1640,42 @@ export function App() {
               const d = new Date();
               setViewYear(d.getFullYear());
               setViewMonth(d.getMonth() + 1);
+              setSelectedDateKey(toLocalDateKey(d));
             }}
           >
             오늘
           </button>
+          <div className="view-mode-toggle">
+            <button
+              type="button"
+              className={calendarViewMode === 'month' ? 'active' : ''}
+              onClick={() => setCalendarViewMode('month')}
+            >
+              월간
+            </button>
+            <button
+              type="button"
+              className={calendarViewMode === 'week' ? 'active' : ''}
+              onClick={() => setCalendarViewMode('week')}
+            >
+              주간
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowSearchModal(true)}
+            title="일정 검색"
+          >
+            검색
+          </button>
+          <IcsToolbarButtons events={events} onImportParsedEvents={handleImportIcsEvents} />
           <button
             type="button"
             className="primary-btn"
             onClick={() =>
               setDetailModal({
                 mode: 'create',
-                initialDateKey: toLocalDateKey(new Date()),
+                initialDateKey: selectedDateKey,
               })
             }
           >
@@ -1587,7 +1709,10 @@ export function App() {
           <button
             type="button"
             className={showBabyCareModal ? 'active' : ''}
-            onClick={() => setShowBabyCareModal(true)}
+            onClick={() => {
+              setBabyModalInitialDate(null);
+              setShowBabyCareModal(true);
+            }}
             title="아기 육아 일지 (수유·음식·수면·예방접종)"
           >
             <IconBaby size={14} />
@@ -1745,6 +1870,42 @@ export function App() {
         </div>
       )}
 
+      <DDayBanner
+        events={events}
+        todayKey={toLocalDateKey(new Date())}
+        onJumpToDate={jumpToDateKey}
+      />
+
+      <SelectedDateBabyCard
+        dateKey={selectedDateKey}
+        babyLogs={babyLogs}
+        onOpenBabyCare={(dk) => {
+          setBabyModalInitialDate(dk);
+          setShowBabyCareModal(true);
+        }}
+      />
+
+      {calendarViewMode === 'week' ? (
+        <WeekTimelineView
+          anchorDateKey={selectedDateKey}
+          firstDayOfWeek={preferences.first_day_of_week}
+          occurrencesByDate={visibleEventsByDate}
+          calendars={calendars}
+          members={members}
+          userId={userId}
+          onSelectDate={(dk) => setSelectedDateKey(dk)}
+          onSelectOccurrence={(occ, dk) =>
+            setDetailModal({
+              mode: 'edit',
+              initialDateKey: dk,
+              initialEvent: occ.event,
+              occurrenceStart: occ.occurrenceStart,
+              isRecurringInstance: occ.isRecurringInstance,
+            })
+          }
+        />
+      ) : (
+      <>
       <div className="weekday-header">
         {orderedWeekdays.map((item) => (
           <div
@@ -1763,6 +1924,12 @@ export function App() {
           const highlight = highlightByDate.get(cell.dateKey);
           const holiday = preferences.show_holidays ? getKoreanHoliday(cell.dateKey) : null;
           const lunar = preferences.show_lunar ? getLunarDate(cell.dateKey) : null;
+          const babySummary = summarizeBabyLogsForDate(babyLogs, cell.dateKey);
+          const hasBabyBadge =
+            babySummary.feedCount > 0 ||
+            babySummary.foodItems.length > 0 ||
+            babySummary.totalSleepMinutes > 0 ||
+            babySummary.peeCount + babySummary.poopCount > 0;
           const isRedDay = cell.dayOfWeek === 0 || Boolean(holiday);
           const isBlueDay = !isRedDay && cell.dayOfWeek === 6;
 
@@ -1773,6 +1940,7 @@ export function App() {
                 'day-cell',
                 cell.isCurrentMonth ? '' : 'other-month',
                 cell.isToday ? 'today' : '',
+                selectedDateKey === cell.dateKey ? 'selected-day' : '',
                 highlight ? 'has-highlight' : '',
               ].join(' ')}
               style={
@@ -1780,6 +1948,7 @@ export function App() {
                   ? ({ '--cell-highlight-bg': highlight.bg_color } as React.CSSProperties)
                   : undefined
               }
+              onClick={() => setSelectedDateKey(cell.dateKey)}
               onDoubleClick={() => {
                 setEditingDateKey(cell.dateKey);
                 setMemoDraft('');
@@ -1799,6 +1968,12 @@ export function App() {
                     </span>
                   )}
                   {lunar && <span className="lunar-label">{lunar.label}</span>}
+                  {hasBabyBadge && (
+                    <span className="baby-cell-badge" title={`수유 ${babySummary.totalFeedMl}ml`}>
+                      🍼
+                      {babySummary.latestTemp?.temperature != null ? '🌡️' : ''}
+                    </span>
+                  )}
                 </div>
                 <div className="day-hover-actions" onClick={(e) => e.stopPropagation()}>
                   <button
@@ -1988,6 +2163,8 @@ export function App() {
           );
         })}
       </main>
+      </>
+      )}
 
       {highlightPicker && (
         <DayHighlightPopover
@@ -2019,7 +2196,25 @@ export function App() {
           onDeleteAttachment={handleDeleteAttachment}
           onSave={handleSaveDetailEvent}
           onDelete={handleDeleteDetailEvent}
+          onShiftEvent={handleShiftEvent}
+          onDuplicateEvent={handleDuplicateEvent}
           onClose={() => setDetailModal(null)}
+        />
+      )}
+
+      {showSearchModal && (
+        <EventSearchModal
+          events={events}
+          calendars={calendars}
+          onSelectMatch={(ev, dk) => {
+            jumpToDateKey(dk);
+            setDetailModal({
+              mode: 'edit',
+              initialDateKey: dk,
+              initialEvent: ev,
+            });
+          }}
+          onClose={() => setShowSearchModal(false)}
         />
       )}
 
@@ -2039,6 +2234,7 @@ export function App() {
           profiles={babyProfiles}
           logs={babyLogs}
           userId={userId}
+          initialDateKey={babyModalInitialDate}
           reminderSettings={babyReminderSettings}
           onUpdateReminderSettings={updateBabyReminderSettings}
           authorName={

@@ -34,6 +34,7 @@ interface BabyCareModalProps {
   logs: readonly BabyLog[];
   userId: string | null;
   authorName: string;
+  initialDateKey?: string | null;
   reminderSettings: BabyReminderSettings;
   onUpdateReminderSettings: (patch: Partial<BabyReminderSettings>) => void;
   onSaveProfile: (profile: BabyProfile) => Promise<void> | void;
@@ -145,6 +146,7 @@ export function BabyCareModal({
   logs,
   userId,
   authorName,
+  initialDateKey,
   reminderSettings,
   onUpdateReminderSettings,
   onSaveProfile,
@@ -154,7 +156,7 @@ export function BabyCareModal({
 }: BabyCareModalProps) {
   const activeProfile = activeRecords(profiles)[0] ?? null;
   const todayKey = toLocalDateKey(new Date());
-  const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
+  const [selectedDateKey, setSelectedDateKey] = useState(initialDateKey || todayKey);
   const [activeSection, setActiveSection] = useState<'today' | 'trend' | 'growth' | 'food' | 'photo'>('today');
 
   const [babyNameInput, setBabyNameInput] = useState(activeProfile?.name ?? '신유하');

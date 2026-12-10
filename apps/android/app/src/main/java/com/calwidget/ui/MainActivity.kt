@@ -84,6 +84,9 @@ import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.UUID
 
 private val CalLightColors = lightColorScheme(
     primary = Color(0xFF2563EB),
@@ -324,6 +327,7 @@ private fun CalCompanionScreen(
     var activeTab by remember { mutableIntStateOf(0) } // 0=캘린더, 1=육아, 2=일정, 3=설정
     var currentMonth by remember { mutableStateOf(YearMonth.now()) }
     var selectedDate by remember { mutableStateOf(LocalDate.now()) }
+    var babyTabInitialDate by remember { mutableStateOf<LocalDate?>(null) }
 
     var editingEvent by remember { mutableStateOf<EventEntity?>(null) }
     var createForDate by remember { mutableStateOf<LocalDate?>(null) }
@@ -600,6 +604,7 @@ private fun CalCompanionScreen(
                     events = events,
                     highlights = highlights,
                     babyProfile = activeBabyProfile,
+                    babyLogs = babyLogs,
                     currentUserId = repo.currentUserId(),
                     onChangeMonth = { currentMonth = it },
                     onSelectDate = { date ->
@@ -667,6 +672,120 @@ private fun CalCompanionScreen(
                     onClearDayHighlight = { hl ->
                         scope.launch {
                             repo.clearDayHighlight(hl)
+                        }
+                    },
+                    onOpenBabyTabForDate = { d ->
+                        babyTabInitialDate = d
+                        activeTab = 1
+                    },
+                    onQuickCreateEvent = { parsed ->
+                        scope.launch {
+                            val zone = ZoneId.systemDefault()
+                            val nowIso = Instant.now().toString()
+                            val uid = repo.currentUserId() ?: "local"
+                            val startIso = if (parsed.isAllDay) {
+                                parsed.date.atStartOfDay().toInstant(ZoneOffset.UTC).toString()
+                            } else {
+                                parsed.date.atTime(parsed.startTime!!).atZone(zone).toInstant().toString()
+                            }
+                            val endIso = if (parsed.isAllDay) {
+                                parsed.date.atTime(23, 59, 59).toInstant(ZoneOffset.UTC).toString()
+                            } else {
+                                parsed.date.atTime(parsed.endTime!!).atZone(zone).toInstant().toString()
+                            }
+                            val entity = EventEntity(
+                                id = UUID.randomUUID().toString(),
+                                calendarId = defaultCalendarId,
+                                userId = uid,
+                                title = parsed.title,
+                                startAt = startIso,
+                                endAt = endIso,
+                                isAllDay = parsed.isAllDay,
+                                timezone = if (parsed.isAllDay) "UTC" else zone.id,
+                                createdBy = uid,
+                                updatedBy = uid,
+                                createdAt = nowIso,
+                                updatedAt = nowIso,
+                            )
+                            repo.upsertLocalAndPush(entity)
+                            onWidgetRefresh()
+                            snackbarHostState.showSnackbar("'${parsed.title}' 일정을 추가했습니다.")
+                        }
+                    },
+                    onShiftEvent = { ev, deltaDays ->
+                        scope.launch {
+                            val nowIso = Instant.now().toString()
+                            val uid = repo.currentUserId() ?: ev.updatedBy
+                            val deltaSec = deltaDays.toLong() * 86_400L
+                            val newStart = runCatching { Instant.parse(ev.startAt).plusSeconds(deltaSec).toString() }.getOrDefault(ev.startAt)
+                            val newEnd = runCatching { Instant.parse(ev.endAt).plusSeconds(deltaSec).toString() }.getOrDefault(ev.endAt)
+                            val updated = ev.copy(
+                                startAt = newStart,
+                                endAt = newEnd,
+                                updatedBy = uid,
+                                version = ev.version + 1,
+                                updatedAt = nowIso,
+                            )
+                            repo.upsertLocalAndPush(updated)
+                            onWidgetRefresh()
+                            snackbarHostState.showSnackbar("일정을 내일(+1일)로 이동했습니다.")
+                        }
+                    },
+                    onDuplicateEvent = { ev, deltaDays ->
+                        scope.launch {
+                            val nowIso = Instant.now().toString()
+                            val uid = repo.currentUserId() ?: ev.createdBy
+                            val deltaSec = deltaDays.toLong() * 86_400L
+                            val newStart = runCatching { Instant.parse(ev.startAt).plusSeconds(deltaSec).toString() }.getOrDefault(ev.startAt)
+                            val newEnd = runCatching { Instant.parse(ev.endAt).plusSeconds(deltaSec).toString() }.getOrDefault(ev.endAt)
+                            val copied = ev.copy(
+                                id = UUID.randomUUID().toString(),
+                                startAt = newStart,
+                                endAt = newEnd,
+                                isCompleted = false,
+                                rrule = null,
+                                exdates = emptyList(),
+                                recurrenceId = null,
+                                originalStartAt = null,
+                                createdBy = uid,
+                                updatedBy = uid,
+                                version = 1,
+                                createdAt = nowIso,
+                                updatedAt = nowIso,
+                                deletedAt = null,
+                            )
+                            repo.upsertLocalAndPush(copied)
+                            onWidgetRefresh()
+                            snackbarHostState.showSnackbar("일정을 다음 주(+7일)로 복사했습니다.")
+                        }
+                    },
+                    onImportIcsEvents = { parsedList ->
+                        scope.launch {
+                            val nowIso = Instant.now().toString()
+                            val uid = repo.currentUserId() ?: "local"
+                            val zoneId = ZoneId.systemDefault().id
+                            for (p in parsedList) {
+                                val entity = EventEntity(
+                                    id = UUID.randomUUID().toString(),
+                                    calendarId = defaultCalendarId,
+                                    userId = uid,
+                                    title = p.title,
+                                    description = p.description,
+                                    location = p.location,
+                                    startAt = p.startAt,
+                                    endAt = p.endAt,
+                                    isAllDay = p.isAllDay,
+                                    timezone = if (p.isAllDay) "UTC" else zoneId,
+                                    rrule = p.rrule,
+                                    createdBy = uid,
+                                    updatedBy = uid,
+                                    createdAt = nowIso,
+                                    updatedAt = nowIso,
+                                )
+                                repo.upsertLocalAndPush(entity)
+                            }
+                            onWidgetRefresh()
+                            snackbarHostState.showSnackbar("ICS 일정 ${parsedList.size}건을 가져왔습니다.")
                         }
                     }
                 )
@@ -814,7 +933,8 @@ private fun CalCompanionScreen(
                             repo.softDeleteBabyLog(target)
                             onWidgetRefresh()
                         }
-                    }
+                    },
+                    initialSelectedDate = babyTabInitialDate,
                 )
 
                 2 -> AgendaTab(

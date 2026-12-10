@@ -8,3 +8,4 @@ export * from './attachments.ts';
 export * from './baby.ts';
 export * from './meeting.ts';
 export * from './quickParse.ts';
+export * from './calendarFeatures.ts';

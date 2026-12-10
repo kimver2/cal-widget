@@ -91,8 +91,9 @@ fun BabyCareTab(
     onLoadPhotoBytes: suspend (storagePath: String) -> ByteArray?,
     onReminderSettingsChanged: () -> Unit,
     onDeleteLog: (BabyLogEntity) -> Unit,
+    initialSelectedDate: LocalDate? = null,
 ) {
-    var selectedDate by remember { mutableStateOf(LocalDate.now()) }
+    var selectedDate by remember(initialSelectedDate) { mutableStateOf(initialSelectedDate ?: LocalDate.now()) }
     var sectionTab by remember { mutableStateOf("today") }
     var showProfileDialog by remember { mutableStateOf(false) }
     var showFeedDialog by remember { mutableStateOf(false) }

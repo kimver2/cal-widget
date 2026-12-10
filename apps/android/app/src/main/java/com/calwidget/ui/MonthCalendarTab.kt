@@ -1,15 +1,20 @@
 package com.calwidget.ui
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -53,10 +59,16 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import com.calwidget.data.CalendarFeatures
+import com.calwidget.data.ParsedIcsEvent
+import com.calwidget.data.ParsedQuickEventKo
+import com.calwidget.data.local.BabyLogEntity
 import com.calwidget.data.local.BabyProfileEntity
 import com.calwidget.data.local.CalendarEntity
 import com.calwidget.data.local.DayHighlightEntity
 import com.calwidget.data.local.EventEntity
+import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -89,6 +101,7 @@ fun MonthCalendarTab(
     events: List<EventEntity>,
     highlights: List<DayHighlightEntity>,
     babyProfile: BabyProfileEntity? = null,
+    babyLogs: List<BabyLogEntity> = emptyList(),
     currentUserId: String? = null,
     onChangeMonth: (YearMonth) -> Unit,
     onSelectDate: (LocalDate) -> Unit,
@@ -102,11 +115,33 @@ fun MonthCalendarTab(
     onShareEvent: (EventEntity) -> Unit,
     onSelectDayHighlight: (String, String) -> Unit,
     onClearDayHighlight: (DayHighlightEntity) -> Unit,
+    onOpenBabyTabForDate: (LocalDate) -> Unit = {},
+    onQuickCreateEvent: (ParsedQuickEventKo) -> Unit = {},
+    onShiftEvent: (EventEntity, Int) -> Unit = { _, _ -> },
+    onDuplicateEvent: (EventEntity, Int) -> Unit = { _, _ -> },
+    onImportIcsEvents: (List<ParsedIcsEvent>) -> Unit = {},
 ) {
     val context = LocalContext.current
     var showHighlightDialog by remember { mutableStateOf(false) }
     var showCreateCalendarDialog by remember { mutableStateOf(false) }
     var showManageCalendarsDialog by remember { mutableStateOf(false) }
+    var showYearMonthDialog by remember { mutableStateOf(false) }
+    var showSearchDialog by remember { mutableStateOf(false) }
+    var isWeekView by remember { mutableStateOf(false) }
+
+    val icsOpenLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull()?.let { text ->
+            val parsed = CalendarFeatures.parseIcsEvents(text)
+            if (parsed.isNotEmpty()) {
+                onImportIcsEvents(parsed)
+            }
+        }
+    }
 
     val cells = remember(currentMonth, firstDayOfWeek) {
         buildMonthGrid(currentMonth, firstDayOfWeek)
@@ -141,26 +176,38 @@ fun MonthCalendarTab(
     val selectedHoliday = if (showHolidays) getKoreanHoliday(selectedDate) else null
     val selectedLunar = if (showLunar) getLunarDate(selectedDate) else null
     val selectedHighlight = highlightByDate[selectedDateKey]
+    val selectedBabySummary = remember(babyLogs, selectedDate) {
+        CalendarFeatures.summarizeDayBabyCare(babyLogs, selectedDate)
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // 1. 상단 월 네비게이션 바
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp),
+                .padding(horizontal = 12.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { onChangeMonth(currentMonth.minusMonths(1)) }) {
+                TextButton(
+                    onClick = { onChangeMonth(currentMonth.minusMonths(1)) },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                ) {
                     Text("‹", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
                 Text(
-                    text = "${currentMonth.year}년 ${currentMonth.monthValue}월",
+                    text = "${currentMonth.year}년 ${currentMonth.monthValue}월 ▾",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.clickable { showYearMonthDialog = true }
                 )
-                TextButton(onClick = { onChangeMonth(currentMonth.plusMonths(1)) }) {
+                TextButton(
+                    onClick = { onChangeMonth(currentMonth.plusMonths(1)) },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                ) {
                     Text("›", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
             }
@@ -169,11 +216,80 @@ fun MonthCalendarTab(
                     val today = LocalDate.now()
                     onChangeMonth(YearMonth.from(today))
                     onSelectDate(today)
-                }
+                },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier.height(34.dp),
             ) {
-                Text("오늘", fontSize = 12.sp)
+                Text("오늘", fontSize = 12.sp, maxLines = 1, softWrap = false)
             }
         }
+
+        // 1-2. 보기 전환(월간/주간) · 검색 · ICS 도구 바
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilterChip(
+                selected = !isWeekView,
+                onClick = { isWeekView = false },
+                label = { Text("월간", fontSize = 12.sp, maxLines = 1, softWrap = false) }
+            )
+            FilterChip(
+                selected = isWeekView,
+                onClick = { isWeekView = true },
+                label = { Text("주간", fontSize = 12.sp, maxLines = 1, softWrap = false) }
+            )
+            FilterChip(
+                selected = false,
+                onClick = { showSearchDialog = true },
+                label = { Text("🔍 검색", fontSize = 12.sp, maxLines = 1, softWrap = false) }
+            )
+            FilterChip(
+                selected = false,
+                onClick = {
+                    runCatching {
+                        val ics = CalendarFeatures.exportEventsToIcs(filteredEvents, "CalWidget")
+                        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                        val file = File(exportDir, "calwidget-${LocalDate.now()}.ics")
+                        file.writeText(ics, Charsets.UTF_8)
+                        val uri = FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.fileprovider",
+                            file
+                        )
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/calendar"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(intent, "ICS 일정 내보내기"))
+                    }
+                },
+                label = { Text("📤 ICS 내보내기", fontSize = 12.sp, maxLines = 1, softWrap = false) }
+            )
+            FilterChip(
+                selected = false,
+                onClick = { icsOpenLauncher.launch(arrayOf("text/calendar", "*/*")) },
+                label = { Text("📥 ICS 가져오기", fontSize = 12.sp, maxLines = 1, softWrap = false) }
+            )
+        }
+
+        // 1-3. D-Day 고정 스트립 & 자연어 빠른 입력
+        DDayStripRow(
+            events = filteredEvents,
+            onJumpToDate = { d ->
+                onChangeMonth(YearMonth.from(d))
+                onSelectDate(d)
+            }
+        )
+        QuickNaturalEventBar(
+            referenceDate = selectedDate,
+            onCreateQuickEvent = onQuickCreateEvent,
+        )
 
         // 2. 캘린더 필터 칩 바
         Row(
@@ -209,6 +325,16 @@ fun MonthCalendarTab(
             }
         }
 
+        if (isWeekView) {
+            WeekCalendarView(
+                selectedDate = selectedDate,
+                firstDayOfWeek = firstDayOfWeek,
+                events = filteredEvents,
+                calendarMap = calendarMap,
+                onSelectDate = onSelectDate,
+                onOpenEditEvent = onOpenEditEvent,
+            )
+        } else {
         // 3. 요일 헤더
         Row(
             modifier = Modifier
@@ -231,11 +357,28 @@ fun MonthCalendarTab(
             }
         }
 
-        // 4. 6x7 월간 달력 그리드
+        // 4. 6x7 월간 달력 그리드 (좌우 스와이프로 월 이동)
+        var swipeAccum by remember { mutableStateOf(0f) }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = 4.dp)
+                .pointerInput(currentMonth) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { swipeAccum = 0f },
+                        onDragEnd = {
+                            if (swipeAccum > 120f) {
+                                onChangeMonth(currentMonth.minusMonths(1))
+                            } else if (swipeAccum < -120f) {
+                                onChangeMonth(currentMonth.plusMonths(1))
+                            }
+                            swipeAccum = 0f
+                        },
+                        onHorizontalDrag = { _, dragAmount ->
+                            swipeAccum += dragAmount
+                        }
+                    )
+                },
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             for (week in 0 until 6) {
@@ -248,6 +391,9 @@ fun MonthCalendarTab(
                         val holiday = if (showHolidays) getKoreanHoliday(cell.date) else null
                         val lunar = if (showLunar) getLunarDate(cell.date) else null
                         val dayEvents = occurrencesByDate[cell.dateKey].orEmpty()
+                        val dayBaby = remember(babyLogs, cell.date) {
+                            CalendarFeatures.summarizeDayBabyCare(babyLogs, cell.date)
+                        }
                         val hl = highlightByDate[cell.dateKey]
                         val isSelected = cell.date == selectedDate
 
@@ -297,8 +443,11 @@ fun MonthCalendarTab(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = cell.date.dayOfMonth.toString(),
+                                    text = cell.date.dayOfMonth.toString() +
+                                        (if (dayBaby.hasLogs) (if (dayBaby.hasFever) "🌡" else "🍼") else ""),
                                     fontSize = 11.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFeatureSettings = "tnum"
                                     ),
@@ -371,8 +520,14 @@ fun MonthCalendarTab(
                 }
             }
         }
+        }
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+
+        DayBabySummaryCard(
+            summary = selectedBabySummary,
+            onOpenBabyTab = { onOpenBabyTabForDate(selectedDate) },
+        )
 
         // 5. 하단 선택일 일정 패널
         Row(
@@ -501,9 +656,27 @@ fun MonthCalendarTab(
                                         modifier = Modifier.clickable { openGoogleMaps(context, ev.location) }
                                     )
                                 }
+                                if (ev.rrule.isNullOrBlank()) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        TextButton(
+                                            onClick = { onShiftEvent(ev, 1) },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                            modifier = Modifier.height(28.dp),
+                                        ) {
+                                            Text("내일로", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                                        }
+                                        TextButton(
+                                            onClick = { onDuplicateEvent(ev, 7) },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                            modifier = Modifier.height(28.dp),
+                                        ) {
+                                            Text("다음주 복사", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                }
                             }
                             TextButton(onClick = { onShareEvent(ev) }) {
-                                Text("공유", fontSize = 12.sp)
+                                Text("공유", fontSize = 12.sp, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -546,6 +719,30 @@ fun MonthCalendarTab(
             onToggleVisibility = onToggleCalendarVisibility,
             onDeleteCalendar = onDeleteCalendar,
             onDismiss = { showManageCalendarsDialog = false }
+        )
+    }
+
+    if (showYearMonthDialog) {
+        YearMonthJumpDialog(
+            currentMonth = currentMonth,
+            onSelect = { ym ->
+                onChangeMonth(ym)
+                onSelectDate(ym.atDay(1))
+            },
+            onDismiss = { showYearMonthDialog = false }
+        )
+    }
+
+    if (showSearchDialog) {
+        EventSearchDialog(
+            events = events,
+            calendars = calendars,
+            onSelectEvent = { ev, d ->
+                onChangeMonth(YearMonth.from(d))
+                onSelectDate(d)
+                onOpenEditEvent(ev)
+            },
+            onDismiss = { showSearchDialog = false }
         )
     }
 }

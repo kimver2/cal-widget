@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   activeRecords,
+  applyCategoryPresetToTitle,
   buildCalendarEvent,
   buildMapLinks,
   buildRRule,
   classifyAttachmentUrl,
+  EVENT_CATEGORY_PRESETS,
   isAttachmentExpired,
   MEETING_PRESETS,
   parseMeetingDescription,
@@ -65,6 +67,8 @@ interface EventDetailModalProps {
   onDeleteAttachment: (attachment: EventAttachment) => Promise<void>;
   onSave: (action: EventSaveAction) => Promise<void> | void;
   onDelete: (action: EventDeleteAction) => Promise<void> | void;
+  onShiftEvent?: (event: CalendarEvent, deltaDays: number) => Promise<void> | void;
+  onDuplicateEvent?: (event: CalendarEvent, deltaDays: number) => Promise<void> | void;
   onClose: () => void;
 }
 
@@ -168,6 +172,8 @@ export function EventDetailModal({
   onDeleteAttachment,
   onSave,
   onDelete,
+  onShiftEvent,
+  onDuplicateEvent,
   onClose,
 }: EventDetailModalProps) {
   const activeCalendars = useMemo(() => activeRecords(calendars), [calendars]);
@@ -758,6 +764,20 @@ export function EventDetailModal({
               disabled={isReadOnly}
               autoFocus
             />
+            {!isReadOnly && (
+              <div className="chip-row" style={{ marginTop: 6 }}>
+                {EVENT_CATEGORY_PRESETS.map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    className="chip-btn"
+                    onClick={() => setTitle((prev) => applyCategoryPresetToTitle(prev, preset.icon))}
+                  >
+                    {preset.icon} {preset.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="form-grid-2">
@@ -1458,6 +1478,32 @@ export function EventDetailModal({
 
           <div className="modal-footer">
             <div className="modal-footer-left">
+              {mode === 'edit' && initialEvent && !isReadOnly && onShiftEvent && !initialEvent.rrule && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void onShiftEvent(initialEvent, 1);
+                      onClose();
+                    }}
+                    title="일정을 내일(+1일)로 미루기"
+                  >
+                    내일로 (+1일)
+                  </button>
+                  {onDuplicateEvent && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void onDuplicateEvent(initialEvent, 7);
+                        onClose();
+                      }}
+                      title="다음 주(+7일)로 복사"
+                    >
+                      다음주 복사 (+7일)
+                    </button>
+                  )}
+                </>
+              )}
               {mode === 'edit' && initialEvent && !isReadOnly && (
                 <>
                   {isRecurringMaster && occurrenceStart ? (
