@@ -118,9 +118,16 @@ fun BabyPredictionAndReminderCard(
                     text = "다음 수유 · 낮잠 예상 (Wake Window)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 TextButton(onClick = { showConfig = !showConfig }) {
-                    Text(if (showConfig) "접기" else "알림 설정")
+                    Text(
+                        if (showConfig) "접기" else "알림 설정",
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
 

@@ -3,11 +3,13 @@ package com.calwidget.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -142,9 +145,11 @@ fun BabyCareTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            FlowRow(
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 listOf(
                     "today" to "오늘",
@@ -156,7 +161,7 @@ fun BabyCareTab(
                     FilterChip(
                         selected = sectionTab == key,
                         onClick = { sectionTab = key },
-                        label = { Text(label) },
+                        label = { Text(label, maxLines = 1, softWrap = false) },
                     )
                 }
             }
@@ -260,9 +265,16 @@ fun BabyCareTab(
                         if (birth != null) {
                             OutlinedButton(
                                 onClick = { onRegisterMilestones(babyProfile.name, birth) },
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             ) {
-                                Text("50·100·200일·첫돌·예방접종 달력 자동 등록", fontSize = 12.sp)
+                                Text(
+                                    "50·100·200일·첫돌·예방접종 달력 자동 등록",
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
@@ -371,62 +383,99 @@ fun BabyCareTab(
                             onClick = { showFeedDialog = true },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("수유", fontSize = 13.sp)
+                            Text("수유", fontSize = 13.sp, maxLines = 1, softWrap = false)
                         }
                         Button(
                             onClick = { showFoodDialog = true },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("밥/음식", fontSize = 13.sp)
+                            Text("밥/음식", fontSize = 13.sp, maxLines = 1, softWrap = false)
                         }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (activeSleep != null) {
                             Button(
                                 onClick = { onEndSleep(activeSleep) },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f).height(40.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                             ) {
-                                Text("깸 기록", fontSize = 13.sp)
+                                Text(
+                                    "깸 기록",
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         } else {
                             OutlinedButton(
                                 onClick = onStartSleep,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f).height(40.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                             ) {
-                                Text("잠듦", fontSize = 13.sp)
+                                Text(
+                                    "잠듦",
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                         OutlinedButton(
                             onClick = { showDiaperDialog = true },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).height(40.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                         ) {
-                            Text("기저귀", fontSize = 13.sp)
+                            Text(
+                                "기저귀",
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         OutlinedButton(
                             onClick = { showTempDialog = true },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).height(40.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                         ) {
-                            Text("체온/약", fontSize = 13.sp)
+                            Text(
+                                "체온/약",
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         OutlinedButton(
                             onClick = onAddBath,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).height(40.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                         ) {
-                            Text("🛁 목욕", fontSize = 13.sp)
+                            Text(
+                                "🛁 목욕",
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
-                    FlowRow(
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         listOf("해열제", "처방약", "비타민D").forEach { med ->
                             FilterChip(
                                 selected = false,
                                 onClick = { onAddMedicineQuick(med) },
-                                label = { Text("💊 $med", fontSize = 12.sp) },
+                                label = { Text("💊 $med", fontSize = 12.sp, maxLines = 1, softWrap = false) },
                             )
                         }
                     }
