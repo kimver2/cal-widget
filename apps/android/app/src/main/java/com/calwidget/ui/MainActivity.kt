@@ -69,6 +69,7 @@ import com.calwidget.R
 import com.calwidget.data.local.CalDatabase
 import com.calwidget.data.local.EventEntity
 import com.calwidget.data.remote.SupabaseSyncRepository
+import com.calwidget.reminder.BabyReminderScheduler
 import com.calwidget.reminder.EventReminderScheduler
 import com.calwidget.sync.SyncWorker
 import com.calwidget.update.AppUpdater
@@ -208,6 +209,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 CalGlanceWidget().updateAll(applicationContext)
                 BabyCareGlanceWidget().updateAll(applicationContext)
+                BabyReminderScheduler.reschedule(applicationContext)
             }
         }
     }
@@ -710,12 +712,14 @@ private fun CalCompanionScreen(
                             onWidgetRefresh()
                         }
                     },
-                    onAddFood = { food, memo ->
+                    onAddFood = { food, memo, isNewFood, reaction ->
                         scope.launch {
                             repo.addBabyLog(
                                 category = "food",
                                 babyId = activeBabyProfile?.id,
                                 foodText = food,
+                                isNewFood = isNewFood,
+                                allergyReaction = reaction,
                                 memo = memo,
                             )
                             onWidgetRefresh()
@@ -756,6 +760,54 @@ private fun CalCompanionScreen(
                             )
                             onWidgetRefresh()
                         }
+                    },
+                    onAddBath = {
+                        scope.launch {
+                            repo.addBabyLog(
+                                category = "bath",
+                                babyId = activeBabyProfile?.id,
+                            )
+                            onWidgetRefresh()
+                        }
+                    },
+                    onAddMedicineQuick = { medName ->
+                        scope.launch {
+                            repo.addBabyLog(
+                                category = "medicine",
+                                babyId = activeBabyProfile?.id,
+                                memo = medName,
+                            )
+                            onWidgetRefresh()
+                        }
+                    },
+                    onAddGrowth = { w, h, hd, memo ->
+                        scope.launch {
+                            repo.addBabyLog(
+                                category = "growth",
+                                babyId = activeBabyProfile?.id,
+                                weightKg = w,
+                                heightCm = h,
+                                headCm = hd,
+                                memo = memo,
+                            )
+                            onWidgetRefresh()
+                        }
+                    },
+                    onUploadPhoto = { bytes, memo ->
+                        val uploaded = repo.uploadBabyPhoto(activeBabyProfile?.id, bytes)
+                        uploaded.map { path ->
+                            repo.addBabyLog(
+                                category = "photo",
+                                babyId = activeBabyProfile?.id,
+                                photoStoragePath = path,
+                                memo = memo,
+                            )
+                            onWidgetRefresh()
+                        }
+                    },
+                    onLoadPhotoBytes = { path -> repo.downloadAttachmentBytes(path) },
+                    onReminderSettingsChanged = {
+                        scope.launch { onWidgetRefresh() }
                     },
                     onDeleteLog = { target ->
                         scope.launch {

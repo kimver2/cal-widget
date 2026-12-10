@@ -681,3 +681,25 @@ export async function upsertBabyLog(log: BabyLog): Promise<BabyLog> {
   if (error) throw error;
   return data as BabyLog;
 }
+
+export async function uploadBabyPhoto(params: {
+  babyId: string | null;
+  blob: Blob;
+  mimeType?: string;
+  extension?: 'webp' | 'jpg';
+}): Promise<string> {
+  if (!supabase) {
+    throw new Error('로그인 후 사진 일기를 업로드할 수 있습니다.');
+  }
+  const folder = params.babyId && /^[0-9a-f-]{36}$/i.test(params.babyId) ? params.babyId : 'default';
+  const ext = params.extension ?? 'jpg';
+  const storagePath = `baby-photos/${folder}/${crypto.randomUUID()}.${ext}`;
+  const { error } = await supabase.storage
+    .from('calendar-media')
+    .upload(storagePath, params.blob, {
+      contentType: params.mimeType ?? 'image/jpeg',
+      upsert: false,
+    });
+  if (error) throw error;
+  return storagePath;
+}

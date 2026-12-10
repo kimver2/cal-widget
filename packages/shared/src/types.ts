@@ -191,9 +191,21 @@ export interface UpcomingReminder {
   triggerAt: string;
 }
 
-export type BabyLogCategory = 'feed' | 'food' | 'sleep' | 'diaper' | 'temp' | 'medicine' | 'memo';
+export type BabyLogCategory =
+  | 'feed'
+  | 'food'
+  | 'sleep'
+  | 'diaper'
+  | 'temp'
+  | 'medicine'
+  | 'memo'
+  | 'bath'
+  | 'growth'
+  | 'photo';
 
 export type DiaperKind = 'pee' | 'poop' | 'both';
+
+export type AllergyReaction = 'none' | 'mild' | 'severe';
 
 export interface BabyProfile {
   id: string;
@@ -216,6 +228,12 @@ export interface BabyLog {
   temperature: number | null;
   food_text: string | null;
   diaper_kind: DiaperKind | null;
+  weight_kg?: number | null;
+  height_cm?: number | null;
+  head_cm?: number | null;
+  is_new_food?: boolean;
+  allergy_reaction?: AllergyReaction | null;
+  photo_storage_path?: string | null;
   memo: string;
   recorded_by: string;
   recorded_by_name: string;

@@ -33,13 +33,17 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
+import com.calwidget.data.BabyCareAnalytics
+import com.calwidget.data.BabyPredictions
 import com.calwidget.data.local.BabyLogEntity
 import com.calwidget.data.local.CalDatabase
+import com.calwidget.reminder.BabyReminderScheduler
 import com.calwidget.ui.MainActivity
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
 class BabyCareGlanceWidget : GlanceAppWidget() {
@@ -89,7 +93,14 @@ class BabyCareGlanceWidget : GlanceAppWidget() {
         val latestFeed = logs.firstOrNull { it.deletedAt == null && (it.category == "feed" || it.category == "food") }
         val latestSleep = logs.firstOrNull { it.deletedAt == null && it.category == "sleep" }
 
-        val statusLine = buildBabyStatusLine(latestFeed, activeSleep, latestSleep)
+        val reminderSettings = BabyReminderScheduler.getSettings(context)
+        val predictions = BabyCareAnalytics.computePredictions(
+            logs = logs,
+            birthDateStr = profile?.birthDate ?: "2026-02-11",
+            customFeedIntervalMins = reminderSettings.feedIntervalMins,
+            customWakeWindowMins = reminderSettings.wakeWindowMins,
+        )
+        val statusLine = buildBabyStatusLine(latestFeed, activeSleep, latestSleep, predictions, zone)
 
         provideContent {
             BabyWidgetContent(
@@ -376,8 +387,24 @@ private fun buildBabyStatusLine(
     latestFeed: BabyLogEntity?,
     activeSleep: BabyLogEntity?,
     latestSleep: BabyLogEntity?,
+    predictions: BabyPredictions,
+    zone: ZoneId,
 ): String {
-    val feedPart = if (latestFeed != null) {
+    val hmFmt = DateTimeFormatter.ofPattern("HH:mm")
+    val nextFeedText = predictions.nextFeedAtMs?.let { ms ->
+        val hm = Instant.ofEpochMilli(ms).atZone(zone).toLocalTime().format(hmFmt)
+        "다음수유 $hm"
+    }
+    val nextNapText = when {
+        predictions.isSleeping -> "수면 중 ${formatElapsedShort(activeSleep?.startedAt ?: "", suffix = "")}"
+        predictions.nextNapAtMs != null -> {
+            val hm = Instant.ofEpochMilli(predictions.nextNapAtMs).atZone(zone).toLocalTime().format(hmFmt)
+            "낮잠 $hm"
+        }
+        latestSleep != null -> "수면 ${formatElapsedShort(latestSleep.endedAt ?: latestSleep.startedAt)}"
+        else -> null
+    }
+    val feedPart = nextFeedText ?: if (latestFeed != null) {
         val elapsed = formatElapsedShort(latestFeed.startedAt)
         val detail = if (latestFeed.category == "feed") {
             "${latestFeed.amountMl ?: 0}ml"
@@ -389,13 +416,7 @@ private fun buildBabyStatusLine(
         "수유 기록 없음"
     }
 
-    val sleepPart = when {
-        activeSleep != null -> "수면 중 ${formatElapsedShort(activeSleep.startedAt, suffix = "")}"
-        latestSleep != null -> "수면 ${formatElapsedShort(latestSleep.endedAt ?: latestSleep.startedAt)}"
-        else -> null
-    }
-
-    return if (sleepPart != null) "$feedPart · $sleepPart" else feedPart
+    return if (nextNapText != null) "$feedPart · $nextNapText" else feedPart
 }
 
 private fun formatElapsedShort(iso: String, suffix: String = " 전"): String {

@@ -2,8 +2,14 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   buildBabyDayRhythm,
+  buildBabyTrendSeries,
+  computeBabyNextPredictions,
   evaluateBabyMetricAgainstRange,
+  exportBabyLogsToCsv,
+  extractBabyGrowthSeries,
+  extractNewFoodChecklist,
   getBabyAgeBenchmark,
+  getWhoGrowthReference,
   type BabyLog,
 } from '../src/index.ts';
 
@@ -91,5 +97,98 @@ describe('Baby 24h day rhythm builder', () => {
     assert.equal(rhythm.points[0].minute, 450);
     assert.equal(rhythm.points[1].category, 'food');
     assert.equal(rhythm.points[2].category, 'diaper');
+  });
+});
+
+describe('Baby care extensions (predictions, growth, trend/CSV, new food)', () => {
+  it('computes next feed and nap wake window predictions', () => {
+    const baseMs = new Date(2026, 11, 10, 12, 0, 0).getTime();
+    const logs: BabyLog[] = [
+      makeLog({
+        id: 'f1',
+        category: 'feed',
+        started_at: new Date(baseMs - 180 * 60_000).toISOString(),
+        amount_ml: 160,
+      }),
+      makeLog({
+        id: 's1',
+        category: 'sleep',
+        started_at: new Date(baseMs - 240 * 60_000).toISOString(),
+        ended_at: new Date(baseMs - 150 * 60_000).toISOString(),
+      }),
+    ];
+    // 9개월(2026-02-11생): 기본 수유간격 240분 -> 60분 후, 깨시 평균 210분 -> 60분 후
+    const pred = computeBabyNextPredictions(logs, '2026-02-11', baseMs);
+    assert.equal(pred.monthsOld, 9);
+    assert.equal(pred.feedRemainingMins, 60);
+    assert.equal(pred.isFeedOverdue, false);
+    assert.equal(pred.isSleeping, false);
+    assert.equal(pred.napRemainingMins, 60);
+    assert.equal(pred.isNapOverdue, false);
+  });
+
+  it('extracts growth series and WHO p50 reference', () => {
+    const who = getWhoGrowthReference(9, 'female');
+    assert.equal(who.weightKgP50, 8.2);
+    assert.equal(who.heightCmP50, 70.1);
+    const logs: BabyLog[] = [
+      makeLog({
+        id: 'g1',
+        category: 'growth',
+        started_at: '2026-12-10T09:00:00.000Z',
+        weight_kg: 8.5,
+        height_cm: 71.2,
+        head_cm: 44.0,
+      }),
+    ];
+    const series = extractBabyGrowthSeries(logs, '2026-02-11');
+    assert.equal(series.length, 1);
+    assert.equal(series[0].weightKg, 8.5);
+    assert.equal(series[0].heightCm, 71.2);
+  });
+
+  it('builds 7-day trend series and escapes CSV safely against formula injection', () => {
+    const logs: BabyLog[] = [
+      makeLog({
+        id: 'f1',
+        category: 'feed',
+        started_at: new Date(2026, 11, 10, 9, 0, 0).toISOString(),
+        amount_ml: 200,
+        memo: '=CMD("calc")',
+      }),
+    ];
+    const trend = buildBabyTrendSeries(logs, '2026-12-10', 7);
+    assert.equal(trend.length, 7);
+    assert.equal(trend[6].totalFeedMl, 200);
+
+    const csv = exportBabyLogsToCsv(logs, '신유하');
+    assert.ok(csv.startsWith('\uFEFF'));
+    assert.ok(csv.includes("'=CMD"));
+  });
+
+  it('aggregates new food checklist with allergy reactions', () => {
+    const logs: BabyLog[] = [
+      makeLog({
+        id: 'fd1',
+        category: 'food',
+        started_at: '2026-12-08T03:00:00.000Z',
+        food_text: '계란노른자',
+        is_new_food: true,
+        allergy_reaction: 'mild',
+      }),
+      makeLog({
+        id: 'fd2',
+        category: 'food',
+        started_at: '2026-12-10T03:00:00.000Z',
+        food_text: '계란노른자',
+        is_new_food: false,
+        allergy_reaction: 'none',
+      }),
+    ];
+    const list = extractNewFoodChecklist(logs);
+    assert.equal(list.length, 1);
+    assert.equal(list[0].tryCount, 2);
+    assert.equal(list[0].isNewFood, true);
+    assert.equal(list[0].latestReaction, 'none');
   });
 });

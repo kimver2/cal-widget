@@ -3,15 +3,24 @@ import {
   activeRecords,
   buildBabyDayRhythm,
   buildBabyMilestonesAndVaccines,
+  computeBabyNextPredictions,
   evaluateBabyMetricAgainstRange,
   formatBabyAgeLabel,
   getBabyAgeBenchmark,
   summarizeBabyLogsForDate,
   toLocalDateKey,
+  type AllergyReaction,
   type BabyLog,
   type BabyProfile,
   type DiaperKind,
 } from '@cal-widget/shared';
+import type { BabyReminderSettings } from '../hooks/useBabyReminders.ts';
+import {
+  BabyFoodChecklistSection,
+  BabyGrowthSection,
+  BabyPhotoDiarySection,
+  BabyTrendAndCsvSection,
+} from './BabyCareExtensions.tsx';
 import {
   IconBabyBottle,
   IconBabyBowl,
@@ -25,6 +34,8 @@ interface BabyCareModalProps {
   logs: readonly BabyLog[];
   userId: string | null;
   authorName: string;
+  reminderSettings: BabyReminderSettings;
+  onUpdateReminderSettings: (patch: Partial<BabyReminderSettings>) => void;
   onSaveProfile: (profile: BabyProfile) => Promise<void> | void;
   onRegisterMilestones: (babyName: string, birthDate: string) => Promise<number>;
   onSaveLog: (log: BabyLog) => Promise<void> | void;
@@ -81,6 +92,12 @@ function getCategoryColor(category: BabyLog['category']): string {
       return '#6366F1';
     case 'diaper':
       return '#F59E0B';
+    case 'bath':
+      return '#06B6D4';
+    case 'growth':
+      return '#14B8A6';
+    case 'photo':
+      return '#EC4899';
     case 'temp':
     case 'medicine':
     default:
@@ -93,7 +110,7 @@ function formatLogTitle(log: BabyLog): string {
     case 'feed':
       return `수유 ${log.amount_ml ?? ''}ml`.trim();
     case 'food':
-      return log.food_text ?? '이유식/음식';
+      return `${log.food_text ?? '이유식/음식'}${log.is_new_food ? ' 🆕' : ''}`;
     case 'sleep':
       return log.ended_at ? `수면 (~${formatHm(log.ended_at)})` : '수면 중';
     case 'diaper':
@@ -106,6 +123,17 @@ function formatLogTitle(log: BabyLog): string {
       })`;
     case 'temp':
       return `체온 ${log.temperature ?? ''}°C`;
+    case 'bath':
+      return '목욕';
+    case 'growth': {
+      const parts: string[] = [];
+      if (log.weight_kg != null) parts.push(`${log.weight_kg}kg`);
+      if (log.height_cm != null) parts.push(`${log.height_cm}cm`);
+      if (log.head_cm != null) parts.push(`머리 ${log.head_cm}cm`);
+      return `성장측정 ${parts.join(' · ')}`.trim();
+    }
+    case 'photo':
+      return '사진 일기';
     case 'medicine':
     default:
       return '투약';
@@ -117,6 +145,8 @@ export function BabyCareModal({
   logs,
   userId,
   authorName,
+  reminderSettings,
+  onUpdateReminderSettings,
   onSaveProfile,
   onRegisterMilestones,
   onSaveLog,
@@ -125,6 +155,7 @@ export function BabyCareModal({
   const activeProfile = activeRecords(profiles)[0] ?? null;
   const todayKey = toLocalDateKey(new Date());
   const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
+  const [activeSection, setActiveSection] = useState<'today' | 'trend' | 'growth' | 'food' | 'photo'>('today');
 
   const [babyNameInput, setBabyNameInput] = useState(activeProfile?.name ?? '신유하');
   const [birthDateInput, setBirthDateInput] = useState(
@@ -144,9 +175,23 @@ export function BabyCareModal({
 
   const [feedMl, setFeedMl] = useState('120');
   const [foodInput, setFoodInput] = useState('');
+  const [isNewFood, setIsNewFood] = useState(false);
+  const [allergyReaction, setAllergyReaction] = useState<AllergyReaction>('none');
   const [tempInput, setTempInput] = useState('');
   const [memoInput, setMemoInput] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  const predictions = useMemo(
+    () =>
+      computeBabyNextPredictions(
+        logs,
+        activeProfile?.birth_date ?? '2026-02-11',
+        Date.now(),
+        reminderSettings.feedIntervalMins,
+        reminderSettings.wakeWindowMins
+      ),
+    [logs, activeProfile?.birth_date, reminderSettings.feedIntervalMins, reminderSettings.wakeWindowMins]
+  );
 
   const summary = useMemo(
     () => summarizeBabyLogsForDate(logs, selectedDateKey),
@@ -225,6 +270,12 @@ export function BabyCareModal({
       temperature: patch.temperature ?? null,
       food_text: patch.food_text ?? null,
       diaper_kind: patch.diaper_kind ?? null,
+      weight_kg: patch.weight_kg ?? null,
+      height_cm: patch.height_cm ?? null,
+      head_cm: patch.head_cm ?? null,
+      is_new_food: patch.is_new_food ?? false,
+      allergy_reaction: patch.allergy_reaction ?? null,
+      photo_storage_path: patch.photo_storage_path ?? null,
       memo: patch.memo ?? '',
       recorded_by: userId ?? 'local',
       recorded_by_name: authorName || '부모',
@@ -384,6 +435,70 @@ export function BabyCareModal({
                     : '아직 수면 기록이 없습니다.'}
                 </div>
               )}
+
+              {/* ① 다음 수유·낮잠 예상 시각 & ② 로컬 알림 설정 */}
+              <div
+                style={{
+                  marginTop: 8,
+                  paddingTop: 8,
+                  borderTop: '1px solid rgba(148, 163, 184, 0.25)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <div className="field-hint tabular-num" style={{ fontWeight: 600 }}>
+                  {predictions.nextFeedAt
+                    ? `🍼 다음 수유 예상: ${formatHm(predictions.nextFeedAt)} (${
+                        predictions.isFeedOverdue
+                          ? `${Math.abs(predictions.feedRemainingMins ?? 0)}분 경과`
+                          : `${predictions.feedRemainingMins ?? 0}분 후`
+                      })`
+                    : '🍼 수유 기록 후 다음 예상 시각이 계산됩니다.'}
+                </div>
+                <div className="field-hint tabular-num" style={{ fontWeight: 600 }}>
+                  {predictions.isSleeping
+                    ? '😴 현재 수면 중 (기상 후 낮잠 예상 시각 계산)'
+                    : predictions.nextNapAt
+                      ? `😴 다음 낮잠 예상: ${formatHm(predictions.nextNapAt)} (${
+                          predictions.isNapOverdue
+                            ? `${Math.abs(predictions.napRemainingMins ?? 0)}분 경과`
+                            : `${predictions.napRemainingMins ?? 0}분 후`
+                        } · 깨시 ${predictions.wakeWindowMinMins}~${predictions.wakeWindowMaxMins}분)`
+                      : '😴 수면 기록 후 낮잠 예상 시각이 계산됩니다.'}
+                </div>
+                <div className="chip-row" style={{ marginTop: 2, alignItems: 'center' }}>
+                  <label className="checkbox-inline" style={{ fontSize: 11 }}>
+                    <input
+                      type="checkbox"
+                      checked={reminderSettings.feedEnabled}
+                      onChange={(e) => onUpdateReminderSettings({ feedEnabled: e.target.checked })}
+                    />
+                    수유 알림
+                  </label>
+                  <select
+                    className="time-select"
+                    value={reminderSettings.feedIntervalMins}
+                    onChange={(e) =>
+                      onUpdateReminderSettings({ feedIntervalMins: Number(e.target.value) })
+                    }
+                    style={{ fontSize: 11 }}
+                  >
+                    <option value={150}>2.5시간</option>
+                    <option value={180}>3시간</option>
+                    <option value={210}>3.5시간</option>
+                    <option value={240}>4시간</option>
+                  </select>
+                  <label className="checkbox-inline" style={{ fontSize: 11 }}>
+                    <input
+                      type="checkbox"
+                      checked={reminderSettings.napEnabled}
+                      onChange={(e) => onUpdateReminderSettings({ napEnabled: e.target.checked })}
+                    />
+                    낮잠 알림
+                  </label>
+                </div>
+              </div>
             </section>
 
             <section className="baby-card">
@@ -467,6 +582,25 @@ export function BabyCareModal({
                     {k === 'pee' ? '소변' : k === 'poop' ? '대변' : '둘다'}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => void createLog({ category: 'bath', memo: memoInput })}
+                >
+                  🛁 목욕
+                </button>
+              </div>
+
+              <div className="chip-row" style={{ marginTop: 6 }}>
+                {(['해열제', '처방약', '비타민D'] as const).map((med) => (
+                  <button
+                    key={med}
+                    type="button"
+                    className="chip-btn"
+                    onClick={() => void createLog({ category: 'medicine', memo: med })}
+                  >
+                    💊 {med}
+                  </button>
+                ))}
               </div>
 
               <div className="chip-row">
@@ -476,7 +610,13 @@ export function BabyCareModal({
                     type="button"
                     className="chip-btn"
                     onClick={() =>
-                      void createLog({ category: 'food', food_text: preset, memo: memoInput })
+                      void createLog({
+                        category: 'food',
+                        food_text: preset,
+                        is_new_food: isNewFood,
+                        allergy_reaction: allergyReaction,
+                        memo: memoInput,
+                      })
                     }
                   >
                     {preset}
@@ -498,11 +638,38 @@ export function BabyCareModal({
                     const v = foodInput.trim();
                     if (!v) return;
                     setFoodInput('');
-                    void createLog({ category: 'food', food_text: v, memo: memoInput });
+                    void createLog({
+                      category: 'food',
+                      food_text: v,
+                      is_new_food: isNewFood,
+                      allergy_reaction: allergyReaction,
+                      memo: memoInput,
+                    });
+                    setIsNewFood(false);
                   }}
                 >
                   음식 기록
                 </button>
+              </div>
+              <div className="chip-row" style={{ marginTop: 4, alignItems: 'center' }}>
+                <label className="checkbox-inline" style={{ fontSize: 11 }}>
+                  <input
+                    type="checkbox"
+                    checked={isNewFood}
+                    onChange={(e) => setIsNewFood(e.target.checked)}
+                  />
+                  새 식재료
+                </label>
+                <select
+                  className="time-select"
+                  value={allergyReaction}
+                  onChange={(e) => setAllergyReaction(e.target.value as AllergyReaction)}
+                  style={{ fontSize: 11 }}
+                >
+                  <option value="none">알레르기 이상없음</option>
+                  <option value="mild">경미 반응</option>
+                  <option value="severe">주의 필요</option>
+                </select>
               </div>
 
               <div className="inline-input">
@@ -540,8 +707,71 @@ export function BabyCareModal({
             </section>
           </div>
 
-          {/* 우측: 하루 요약 + 타임라인 */}
+          {/* 우측: 섹션 탭 + 하루 요약 / 추세 / 성장 / 식재료 / 사진 일기 */}
           <div className="baby-col">
+            <div className="chip-row" style={{ marginBottom: 4 }}>
+              {(
+                [
+                  ['today', '오늘'],
+                  ['trend', '추세·CSV'],
+                  ['growth', '성장 곡선'],
+                  ['food', '식재료·알레르기'],
+                  ['photo', '사진 일기'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`chip-btn ${activeSection === key ? 'active' : ''}`}
+                  onClick={() => setActiveSection(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {activeSection === 'trend' && (
+              <BabyTrendAndCsvSection
+                logs={logs}
+                selectedDateKey={selectedDateKey}
+                babyName={activeProfile?.name ?? '신유하'}
+              />
+            )}
+
+            {activeSection === 'growth' && (
+              <BabyGrowthSection
+                profile={activeProfile}
+                logs={logs}
+                onSaveGrowth={async ({ weightKg, heightCm, headCm, memo }) => {
+                  await createLog({
+                    category: 'growth',
+                    weight_kg: weightKg,
+                    height_cm: heightCm,
+                    head_cm: headCm,
+                    memo,
+                  });
+                }}
+              />
+            )}
+
+            {activeSection === 'food' && <BabyFoodChecklistSection logs={logs} />}
+
+            {activeSection === 'photo' && (
+              <BabyPhotoDiarySection
+                babyId={activeProfile?.id ?? null}
+                logs={logs}
+                onSavePhotoLog={async (storagePath, memo) => {
+                  await createLog({
+                    category: 'photo',
+                    photo_storage_path: storagePath,
+                    memo,
+                  });
+                }}
+              />
+            )}
+
+            {activeSection === 'today' && (
+              <>
             <section className="baby-card">
               <div className="baby-card-row">
                 <button
@@ -811,6 +1041,8 @@ export function BabyCareModal({
                 )}
               </div>
             </section>
+              </>
+            )}
           </div>
         </div>
 

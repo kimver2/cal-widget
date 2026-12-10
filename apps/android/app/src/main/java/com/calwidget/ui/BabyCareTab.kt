@@ -25,6 +25,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -75,14 +76,21 @@ fun BabyCareTab(
     onRegisterMilestones: (name: String, birthDate: LocalDate) -> Unit,
     onSyncNow: () -> Unit,
     onAddFeed: (amountMl: Int?, memo: String) -> Unit,
-    onAddFood: (foodText: String, memo: String) -> Unit,
+    onAddFood: (foodText: String, memo: String, isNewFood: Boolean, allergyReaction: String?) -> Unit,
     onStartSleep: () -> Unit,
     onEndSleep: (BabyLogEntity) -> Unit,
     onAddDiaper: (kind: String) -> Unit,
     onAddTempOrMed: (temp: Double?, memo: String) -> Unit,
+    onAddBath: () -> Unit,
+    onAddMedicineQuick: (name: String) -> Unit,
+    onAddGrowth: (weightKg: Double?, heightCm: Double?, headCm: Double?, memo: String) -> Unit,
+    onUploadPhoto: suspend (jpegBytes: ByteArray, memo: String) -> Result<Unit>,
+    onLoadPhotoBytes: suspend (storagePath: String) -> ByteArray?,
+    onReminderSettingsChanged: () -> Unit,
     onDeleteLog: (BabyLogEntity) -> Unit,
 ) {
     var selectedDate by remember { mutableStateOf(LocalDate.now()) }
+    var sectionTab by remember { mutableStateOf("today") }
     var showProfileDialog by remember { mutableStateOf(false) }
     var showFeedDialog by remember { mutableStateOf(false) }
     var showFoodDialog by remember { mutableStateOf(false) }
@@ -133,6 +141,58 @@ fun BabyCareTab(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf(
+                    "today" to "오늘",
+                    "trend" to "추세·CSV",
+                    "growth" to "성장",
+                    "food" to "이유식·알레르기",
+                    "photo" to "사진일기",
+                ).forEach { (key, label) ->
+                    FilterChip(
+                        selected = sectionTab == key,
+                        onClick = { sectionTab = key },
+                        label = { Text(label) },
+                    )
+                }
+            }
+        }
+
+        if (sectionTab == "trend") {
+            item {
+                BabyTrendAndCsvSection(
+                    logs = logs,
+                    selectedDate = selectedDate,
+                    babyName = babyProfile?.name ?: "신유하",
+                )
+            }
+            item { Spacer(modifier = Modifier.height(72.dp)) }
+        } else if (sectionTab == "growth") {
+            item {
+                BabyGrowthSection(
+                    babyProfile = babyProfile,
+                    logs = logs,
+                    onSaveGrowth = onAddGrowth,
+                )
+            }
+            item { Spacer(modifier = Modifier.height(72.dp)) }
+        } else if (sectionTab == "food") {
+            item { BabyFoodChecklistSection(logs = logs) }
+            item { Spacer(modifier = Modifier.height(72.dp)) }
+        } else if (sectionTab == "photo") {
+            item {
+                BabyPhotoDiarySection(
+                    logs = logs,
+                    onUploadPhoto = onUploadPhoto,
+                    onLoadPhotoBytes = onLoadPhotoBytes,
+                )
+            }
+            item { Spacer(modifier = Modifier.height(72.dp)) }
+        } else {
         // 1. 아기 프로필 & D+일수 카드
         item {
             Card(
@@ -351,9 +411,36 @@ fun BabyCareTab(
                         ) {
                             Text("체온/약", fontSize = 13.sp)
                         }
+                        OutlinedButton(
+                            onClick = onAddBath,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("🛁 목욕", fontSize = 13.sp)
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        listOf("해열제", "처방약", "비타민D").forEach { med ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { onAddMedicineQuick(med) },
+                                label = { Text("💊 $med", fontSize = 12.sp) },
+                            )
+                        }
                     }
                 }
             }
+        }
+
+        // ① 다음 수유·낮잠 예상 (Wake Window) & ② 알림 설정
+        item {
+            BabyPredictionAndReminderCard(
+                babyProfile = babyProfile,
+                logs = logs,
+                onSettingsChanged = onReminderSettingsChanged,
+            )
         }
 
         // 4. 날짜 선택 & 하루 요약 (아이콘 타일 + 24시간 리듬 차트 + 월령 비교 그래프)
@@ -548,6 +635,7 @@ fun BabyCareTab(
             }
             item { Spacer(modifier = Modifier.height(72.dp)) }
         }
+        }
     }
 
     if (showProfileDialog) {
@@ -577,9 +665,9 @@ fun BabyCareTab(
 
     if (showFoodDialog) {
         FoodInputDialog(
-            onSave = { food, memo ->
+            onSave = { food, memo, isNewFood, reaction ->
                 showFoodDialog = false
-                onAddFood(food, memo)
+                onAddFood(food, memo, isNewFood, reaction)
             },
             onDismiss = { showFoodDialog = false }
         )
@@ -754,11 +842,13 @@ private fun FeedInputDialog(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FoodInputDialog(
-    onSave: (String, String) -> Unit,
+    onSave: (String, String, Boolean, String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var foodText by remember { mutableStateOf("") }
     var memo by remember { mutableStateOf("") }
+    var isNewFood by remember { mutableStateOf(false) }
+    var allergyReaction by remember { mutableStateOf("none") }
     val quickFoods = listOf("쌀미음", "소고기 미음", "이유식", "분유", "바나나", "과일퓨레", "보리차/물")
 
     AlertDialog(
@@ -782,6 +872,22 @@ private fun FoodInputDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Checkbox(checked = isNewFood, onCheckedChange = { isNewFood = it })
+                    Text("새 식재료 처음 시도", style = MaterialTheme.typography.bodySmall)
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("none" to "이상없음", "mild" to "경미반응", "severe" to "주의필요").forEach { (k, label) ->
+                        FilterChip(
+                            selected = allergyReaction == k,
+                            onClick = { allergyReaction = k },
+                            label = { Text(label) },
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = memo,
                     onValueChange = { memo = it },
@@ -793,7 +899,7 @@ private fun FoodInputDialog(
         },
         confirmButton = {
             Button(
-                onClick = { if (foodText.isNotBlank()) onSave(foodText.trim(), memo) },
+                onClick = { if (foodText.isNotBlank()) onSave(foodText.trim(), memo, isNewFood, allergyReaction) },
                 enabled = foodText.isNotBlank()
             ) { Text("기록") }
         },
@@ -901,6 +1007,16 @@ private fun formatBabyLogTitle(log: BabyLogEntity): String = when (log.category)
     }
     "temp" -> "🌡️ 체온 ${log.temperature?.let { "${it}°C" } ?: ""}".trim()
     "medicine" -> "💊 투약"
+    "bath" -> "🛁 목욕"
+    "growth" -> {
+        val parts = buildList {
+            log.weightKg?.let { add("${it}kg") }
+            log.heightCm?.let { add("${it}cm") }
+            log.headCm?.let { add("머리 ${it}cm") }
+        }
+        "📏 성장측정 ${parts.joinToString(" · ")}".trim()
+    }
+    "photo" -> "📷 사진 일기"
     else -> "📝 육아 메모"
 }
 

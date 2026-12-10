@@ -672,6 +672,12 @@ class SupabaseSyncRepository(context: Context) {
         temperature: Double? = null,
         foodText: String? = null,
         diaperKind: String? = null,
+        weightKg: Double? = null,
+        heightCm: Double? = null,
+        headCm: Double? = null,
+        isNewFood: Boolean = false,
+        allergyReaction: String? = null,
+        photoStoragePath: String? = null,
         memo: String = "",
     ): BabyLogEntity {
         val nowIso = Instant.now().toString()
@@ -687,6 +693,12 @@ class SupabaseSyncRepository(context: Context) {
             temperature = temperature,
             foodText = foodText?.trim()?.ifEmpty { null },
             diaperKind = diaperKind,
+            weightKg = weightKg,
+            heightCm = heightCm,
+            headCm = headCm,
+            isNewFood = isNewFood,
+            allergyReaction = allergyReaction,
+            photoStoragePath = photoStoragePath,
             memo = memo.trim(),
             recordedBy = uid ?: "local",
             recordedByName = displayAuthor,
@@ -726,6 +738,42 @@ class SupabaseSyncRepository(context: Context) {
         val c = client
         if (c != null && currentUserId() != null) {
             runCatching { c.postgrest["baby_logs"].upsert(deleted) }
+        }
+    }
+
+    suspend fun uploadBabyPhoto(
+        babyId: String?,
+        jpegBytes: ByteArray,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val c = client ?: error("Supabase 클라이언트가 초기화되지 않았습니다.")
+            c.auth.awaitInitialization()
+            val token = c.auth.currentAccessTokenOrNull() ?: error("로그인 후 사진을 업로드할 수 있습니다.")
+            val folder = babyId?.takeIf { isValidUuid(it) } ?: "default"
+            val storagePath = "baby-photos/$folder/${UUID.randomUUID()}.jpg"
+            val baseUrl = BuildConfig.SUPABASE_URL.trimEnd('/')
+            val uploadUrl = "$baseUrl/storage/v1/object/calendar-media/$storagePath"
+
+            val conn = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("apikey", BuildConfig.SUPABASE_ANON_KEY)
+                setRequestProperty("Content-Type", "image/jpeg")
+                setRequestProperty("x-upsert", "false")
+            }
+            try {
+                conn.outputStream.use { it.write(jpegBytes) }
+                if (conn.responseCode !in 200..299) {
+                    val errText = conn.errorStream?.bufferedReader()?.readText().orEmpty()
+                    error("사진 업로드 실패 (${conn.responseCode}): $errText")
+                }
+            } finally {
+                conn.disconnect()
+            }
+            storagePath
         }
     }
 

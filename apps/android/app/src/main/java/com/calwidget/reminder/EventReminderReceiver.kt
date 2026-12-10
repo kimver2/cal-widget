@@ -18,6 +18,8 @@ class EventReminderReceiver : BroadcastReceiver() {
         val dateKey = intent.getStringExtra(EXTRA_DATE_KEY)
         val firedKey = intent.getStringExtra(EXTRA_FIRED_KEY).orEmpty()
         val notifId = intent.getIntExtra(EXTRA_NOTIF_ID, (System.currentTimeMillis() % Int.MAX_VALUE).toInt())
+        val openTab = intent.getIntExtra(EXTRA_OPEN_TAB, -1)
+        val bodyOverride = intent.getStringExtra(EXTRA_BODY_OVERRIDE)
 
         if (firedKey.isNotEmpty() && EventReminderScheduler.isAlreadyFired(context, firedKey)) {
             return
@@ -42,7 +44,7 @@ class EventReminderReceiver : BroadcastReceiver() {
             reminderMinutes >= 60 && reminderMinutes % 60 == 0 -> "${reminderMinutes / 60}시간 전"
             else -> "${reminderMinutes}분 전"
         }
-        val body = buildString {
+        val body = bodyOverride?.takeIf { it.isNotBlank() } ?: buildString {
             if (timeText.isNotEmpty()) {
                 append("$timeText ($leadText)")
             } else {
@@ -59,6 +61,7 @@ class EventReminderReceiver : BroadcastReceiver() {
             title = title,
             body = body,
             dateKey = dateKey,
+            openTab = openTab,
         )
     }
 
@@ -72,5 +75,7 @@ class EventReminderReceiver : BroadcastReceiver() {
         const val EXTRA_DATE_KEY = "date_key"
         const val EXTRA_FIRED_KEY = "fired_key"
         const val EXTRA_NOTIF_ID = "notif_id"
+        const val EXTRA_OPEN_TAB = "open_tab"
+        const val EXTRA_BODY_OVERRIDE = "body_override"
     }
 }

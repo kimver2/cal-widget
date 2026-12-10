@@ -18,6 +18,7 @@ class BootReminderReceiver : BroadcastReceiver() {
             CoroutineScope(Dispatchers.IO).launch {
                 try {
                     EventReminderScheduler.rescheduleAll(context.applicationContext)
+                    BabyReminderScheduler.reschedule(context.applicationContext)
                 } finally {
                     pendingResult.finish()
                 }

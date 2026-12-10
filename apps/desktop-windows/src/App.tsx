@@ -81,6 +81,7 @@ import {
   type UpdateCheckResult,
 } from './lib/tauriBridge.ts';
 import { useLocalReminders } from './hooks/useLocalReminders.ts';
+import { useBabyReminders } from './hooks/useBabyReminders.ts';
 import { BabyCareModal } from './components/BabyCareModal.tsx';
 import { CalendarBar } from './components/CalendarBar.tsx';
 import { DayHighlightPopover } from './components/DayHighlightPopover.tsx';
@@ -735,6 +736,14 @@ export function App() {
       events,
       visibleCalendarIds,
       enabled: true,
+    });
+
+  const activeBabyProfile = useMemo(() => activeRecords(babyProfiles)[0] ?? null, [babyProfiles]);
+  const { settings: babyReminderSettings, updateSettings: updateBabyReminderSettings } =
+    useBabyReminders({
+      logs: babyLogs,
+      birthDate: activeBabyProfile?.birth_date,
+      babyName: activeBabyProfile?.name,
     });
 
   const orderedWeekdays = useMemo(() => {
@@ -2030,6 +2039,8 @@ export function App() {
           profiles={babyProfiles}
           logs={babyLogs}
           userId={userId}
+          reminderSettings={babyReminderSettings}
+          onUpdateReminderSettings={updateBabyReminderSettings}
           authorName={
             loggedInEmail
               ? loggedInEmail.split('@')[0]

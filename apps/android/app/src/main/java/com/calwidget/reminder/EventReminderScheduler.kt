@@ -195,6 +195,7 @@ object EventReminderScheduler {
         title: String,
         body: String,
         dateKey: String?,
+        openTab: Int = -1,
     ) {
         ensureChannel(context)
         if (!hasNotificationPermission(context)) return
@@ -203,6 +204,9 @@ object EventReminderScheduler {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             if (!dateKey.isNullOrBlank()) {
                 putExtra(MainActivity.EXTRA_SELECTED_DATE, dateKey)
+            }
+            if (openTab >= 0) {
+                putExtra(MainActivity.EXTRA_OPEN_TAB, openTab)
             }
         }
         val contentPi = PendingIntent.getActivity(
