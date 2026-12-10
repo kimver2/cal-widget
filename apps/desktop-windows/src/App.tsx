@@ -59,8 +59,14 @@ import {
 } from './lib/supabase.ts';
 import { compressImageFile } from './lib/imageCompression.ts';
 import {
+  clearAuthSession,
+  getAutostartEnabled,
+  loadAuthSession,
+  onTrayAutostartChange,
   onTrayClickThroughChange,
   onTrayPinChange,
+  saveAuthSession,
+  setAutostartEnabled as setNativeAutostartEnabled,
   setClickThrough,
   setDesktopPinned,
   setWidgetOpacity,
@@ -208,8 +214,10 @@ export function App() {
   const [viewMonth, setViewMonth] = useState(now.getMonth() + 1);
   const [pinned, setPinned] = useState(true);
   const [locked, setLocked] = useState(false);
+  const [autostartEnabled, setAutostartEnabled] = useState(true);
 
   const [userId, setUserId] = useState<string | null>(null);
+  const [loggedInEmail, setLoggedInEmail] = useState<string | null>(null);
   const [calendars, setCalendars] = useState<Calendar[]>(() =>
     loadCached<Calendar[]>(LOCAL_CALENDARS_KEY, [createLocalDefaultCalendar()])
   );
@@ -231,6 +239,12 @@ export function App() {
   );
   const [opacity, setOpacity] = useState(() => preferences.opacity);
   const activeUserRef = useRef<string | null>(null);
+  const explicitSignOutRef = useRef(false);
+  const lastSyncSucceededRef = useRef(false);
+  const pendingRestoreRef = useRef(false);
+  const prefsSyncTimerRef = useRef<number | null>(null);
+  const lastLocalPrefsWriteMsRef = useRef<number>(0);
+  const preferencesRef = useRef<UserPreferences>(preferences);
   const signedUrlCacheRef = useRef<Map<string, { url: string; expiresAtMs: number }>>(new Map());
   const localPhotoUrlMapRef = useRef<Map<string, string>>(new Map());
 
@@ -294,6 +308,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    preferencesRef.current = preferences;
     localStorage.setItem(LOCAL_PREFS_KEY, JSON.stringify(preferences));
   }, [preferences]);
 
@@ -304,15 +319,21 @@ export function App() {
   useEffect(() => {
     let unlistenClickThrough: (() => void) | undefined;
     let unlistenPin: (() => void) | undefined;
+    let unlistenAutostart: (() => void) | undefined;
+    void getAutostartEnabled().then((enabled) => setAutostartEnabled(enabled));
     void onTrayClickThroughChange((nextLocked) => setLocked(nextLocked)).then((fn) => {
       unlistenClickThrough = fn;
     });
     void onTrayPinChange((nextPinned) => setPinned(nextPinned)).then((fn) => {
       unlistenPin = fn;
     });
+    void onTrayAutostartChange((nextEnabled) => setAutostartEnabled(nextEnabled)).then((fn) => {
+      unlistenAutostart = fn;
+    });
     return () => {
       unlistenClickThrough?.();
       unlistenPin?.();
+      unlistenAutostart?.();
     };
   }, []);
 
@@ -321,6 +342,7 @@ export function App() {
   }, [locked]);
 
   useEffect(() => {
+    document.documentElement.style.setProperty('--widget-opacity', String(opacity));
     void setWidgetOpacity(opacity);
   }, [opacity]);
 
@@ -329,9 +351,26 @@ export function App() {
     if (!supabase) return;
 
     let activeChannel: ReturnType<typeof subscribeRealtimeSync> = null;
+    let disposed = false;
+
+    const persistSessionBackup = async (session: {
+      access_token: string;
+      refresh_token: string;
+      user: { id: string; email?: string | null };
+    }) => {
+      if (!session.access_token || !session.refresh_token) return;
+      await saveAuthSession(
+        JSON.stringify({
+          access_token: session.access_token,
+          refresh_token: session.refresh_token,
+          user_id: session.user.id,
+          email: session.user.email ?? null,
+        })
+      ).catch(() => {});
+    };
 
     const initForUser = async (uid: string) => {
-      if (activeUserRef.current === uid) return;
+      if (activeUserRef.current === uid && lastSyncSucceededRef.current) return;
       activeUserRef.current = uid;
       setUserId(uid);
 
@@ -414,14 +453,26 @@ export function App() {
         } else {
           setPreferences((prev) => ({ ...prev, user_id: uid }));
         }
+        lastSyncSucceededRef.current = true;
+        pendingRestoreRef.current = false;
       } catch (err) {
+        lastSyncSucceededRef.current = false;
+        pendingRestoreRef.current = true;
         console.error('Initial delta sync failed:', err);
       }
 
+      activeChannel?.unsubscribe();
       activeChannel = subscribeRealtimeSync(uid, {
         onEventChange: (remote) => setEvents((prev) => mergeDeltaRecords(prev, [remote])),
         onCalendarChange: (remote) => setCalendars((prev) => mergeDeltaRecords(prev, [remote])),
         onPreferencesChange: (prefs: UserPreferences) => {
+          const withinLocalGrace = Date.now() - lastLocalPrefsWriteMsRef.current < 2000;
+          const localUpdatedMs = Date.parse(preferencesRef.current.updated_at || '');
+          const remoteUpdatedMs = Date.parse(prefs.updated_at || '');
+          if (withinLocalGrace) return;
+          if (!Number.isNaN(localUpdatedMs) && !Number.isNaN(remoteUpdatedMs) && remoteUpdatedMs < localUpdatedMs) {
+            return;
+          }
           setPreferences(prefs);
           setOpacity(prefs.opacity);
         },
@@ -469,7 +520,10 @@ export function App() {
 
     const resetSessionState = () => {
       activeUserRef.current = null;
+      lastSyncSucceededRef.current = false;
+      pendingRestoreRef.current = false;
       setUserId(null);
+      setLoggedInEmail(null);
       localStorage.removeItem(LOCAL_EVENTS_KEY);
       localStorage.removeItem(LOCAL_CALENDARS_KEY);
       localStorage.removeItem(LOCAL_MEMBERS_KEY);
@@ -492,48 +546,109 @@ export function App() {
       setOpacity(defaultPrefs.opacity);
     };
 
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session?.user?.id) {
-        void initForUser(data.session.user.id);
+    const isPermanentSessionError = (msg?: string) => {
+      if (!msg) return false;
+      const lower = msg.toLowerCase();
+      return (
+        lower.includes('invalid_grant') ||
+        lower.includes('refresh_token_not_found') ||
+        lower.includes('refresh token not found') ||
+        lower.includes('invalid refresh token')
+      );
+    };
+
+    const restoreSessionAndSync = async () => {
+      if (disposed || !supabase) return;
+      try {
+        const { data } = await supabase.auth.getSession();
+        if (data.session?.user?.id) {
+          explicitSignOutRef.current = false;
+          setLoggedInEmail(data.session.user.email ?? null);
+          await persistSessionBackup(data.session);
+          await initForUser(data.session.user.id);
+          return;
+        }
+      } catch {
+        pendingRestoreRef.current = true;
       }
-    });
+
+      const rawBackup = await loadAuthSession();
+      if (!rawBackup) return;
+      try {
+        const backup = JSON.parse(rawBackup) as {
+          access_token?: string;
+          refresh_token?: string;
+          user_id?: string;
+          email?: string | null;
+        };
+        if (!backup.access_token || !backup.refresh_token) return;
+        if (backup.user_id) {
+          setUserId(backup.user_id);
+        }
+        if (backup.email) {
+          setLoggedInEmail(backup.email);
+        }
+
+        const { data: restored, error } = await supabase.auth.setSession({
+          access_token: backup.access_token,
+          refresh_token: backup.refresh_token,
+        });
+        if (error) {
+          if (isPermanentSessionError(error.message)) {
+            await clearAuthSession().catch(() => {});
+            resetSessionState();
+          } else {
+            pendingRestoreRef.current = true;
+          }
+          return;
+        }
+        if (restored.session?.user?.id) {
+          explicitSignOutRef.current = false;
+          setLoggedInEmail(restored.session.user.email ?? null);
+          await persistSessionBackup(restored.session);
+          await initForUser(restored.session.user.id);
+        }
+      } catch {
+        pendingRestoreRef.current = true;
+      }
+    };
+
+    void restoreSessionAndSync();
+
+    const retryTimers = [5000, 15000, 30000].map((delayMs) =>
+      window.setTimeout(() => {
+        if (!lastSyncSucceededRef.current || pendingRestoreRef.current) {
+          void restoreSessionAndSync();
+        }
+      }, delayMs)
+    );
+
+    const handleOnline = () => {
+      if (!lastSyncSucceededRef.current || pendingRestoreRef.current) {
+        void restoreSessionAndSync();
+      }
+    };
+    window.addEventListener('online', handleOnline);
 
     const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
-      activeChannel?.unsubscribe();
       if (session?.user?.id) {
+        explicitSignOutRef.current = false;
+        setLoggedInEmail(session.user.email ?? null);
+        void persistSessionBackup(session);
         void initForUser(session.user.id);
-      } else if (event === 'SIGNED_OUT') {
+      } else if (event === 'SIGNED_OUT' && explicitSignOutRef.current) {
+        activeChannel?.unsubscribe();
+        void clearAuthSession().catch(() => {});
         resetSessionState();
-      } else {
-        activeUserRef.current = null;
-        setUserId(null);
       }
     });
 
-    const handleJoinedCalendar = async (calendarId: string) => {
-    if (!userId) return;
-    try {
-      const [cals, mbs, evs, hls, atts, pending] = await Promise.all([
-        fetchCalendarsDelta(userId),
-        fetchCalendarMembersDelta(),
-        fetchEventsForCalendar(calendarId),
-        fetchDayHighlightsDelta(),
-        fetchAttachmentsDelta(),
-        listMyPendingInvitations().catch(() => []),
-      ]);
-      setCalendars((prev) => mergeDeltaRecords(prev, cals));
-      setMembers((prev) => mergeDeltaRecords(prev, mbs));
-      setEvents((prev) => mergeDeltaRecords(prev, evs));
-      setDayHighlights((prev) => mergeDayHighlights(prev, hls));
-      setAttachments((prev) => mergeDeltaRecords(prev, atts));
-      setPendingInvitations(pending);
-      setInitialInviteToken('');
-    } catch (err) {
-      console.error('Failed to refresh joined calendar:', err);
-    }
-  };
-
-  return () => {
+    return () => {
+      disposed = true;
+      for (const id of retryTimers) {
+        window.clearTimeout(id);
+      }
+      window.removeEventListener('online', handleOnline);
       activeChannel?.unsubscribe();
       authListener.subscription.unsubscribe();
     };
@@ -551,30 +666,7 @@ export function App() {
 
   const primaryWritableCalendar = useMemo(() => {
     const active = activeRecords(calendars);
-    const handleJoinedCalendar = async (calendarId: string) => {
-    if (!userId) return;
-    try {
-      const [cals, mbs, evs, hls, atts, pending] = await Promise.all([
-        fetchCalendarsDelta(userId),
-        fetchCalendarMembersDelta(),
-        fetchEventsForCalendar(calendarId),
-        fetchDayHighlightsDelta(),
-        fetchAttachmentsDelta(),
-        listMyPendingInvitations().catch(() => []),
-      ]);
-      setCalendars((prev) => mergeDeltaRecords(prev, cals));
-      setMembers((prev) => mergeDeltaRecords(prev, mbs));
-      setEvents((prev) => mergeDeltaRecords(prev, evs));
-      setDayHighlights((prev) => mergeDayHighlights(prev, hls));
-      setAttachments((prev) => mergeDeltaRecords(prev, atts));
-      setPendingInvitations(pending);
-      setInitialInviteToken('');
-    } catch (err) {
-      console.error('Failed to refresh joined calendar:', err);
-    }
-  };
-
-  return (
+    return (
       active.find((c) => visibleCalendarIds.has(c.id) && canWriteCalendar(c, members, userId)) ??
       active.find((c) => canWriteCalendar(c, members, userId)) ??
       active[0] ??
@@ -935,6 +1027,7 @@ export function App() {
     if (patch.opacity !== undefined) {
       setOpacity(patch.opacity);
     }
+    lastLocalPrefsWriteMsRef.current = Date.now();
     const updatedPrefs: UserPreferences = {
       ...preferences,
       ...patch,
@@ -955,8 +1048,35 @@ export function App() {
     };
     setPreferences(updatedPrefs);
     if (userId) {
-      await upsertPreferences(updatedPrefs).catch(console.error);
+      if (prefsSyncTimerRef.current !== null) {
+        window.clearTimeout(prefsSyncTimerRef.current);
+      }
+      prefsSyncTimerRef.current = window.setTimeout(() => {
+        prefsSyncTimerRef.current = null;
+        void upsertPreferences(updatedPrefs).catch(console.error);
+      }, 400);
     }
+  };
+
+  const handleToggleAutostart = async (enabled: boolean) => {
+    setAutostartEnabled(enabled);
+    try {
+      const actual = await setNativeAutostartEnabled(enabled);
+      setAutostartEnabled(actual);
+    } catch (err) {
+      console.error('Failed to toggle autostart:', err);
+    }
+  };
+
+  const handleSignOut = async () => {
+    explicitSignOutRef.current = true;
+    await clearAuthSession().catch(() => {});
+    await signOut();
+    activeUserRef.current = null;
+    lastSyncSucceededRef.current = false;
+    pendingRestoreRef.current = false;
+    setUserId(null);
+    setLoggedInEmail(null);
   };
 
   const handleToggleCalendarVisibility = async (cal: Calendar) => {
@@ -1158,12 +1278,13 @@ export function App() {
             <span>투명도</span>
             <input
               type="range"
-              min={0.2}
+              min={0}
               max={1}
               step={0.05}
               value={opacity}
               onChange={(e) => void handleUpdatePreferences({ opacity: Number(e.target.value) })}
             />
+            <span className="opacity-value">{Math.round(opacity * 100)}%</span>
           </label>
           <button
             type="button"
@@ -1202,15 +1323,21 @@ export function App() {
             {showSettings && (
               <SettingsPopover
                 preferences={preferences}
+                autostartEnabled={autostartEnabled}
                 notificationPermission={permission}
                 onUpdatePreferences={handleUpdatePreferences}
+                onToggleAutostart={handleToggleAutostart}
                 onRequestNotificationPermission={requestPermission}
                 onClose={() => setShowSettings(false)}
               />
             )}
           </div>
           {userId ? (
-            <button type="button" onClick={() => void signOut()}>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              title={loggedInEmail ? `${loggedInEmail} (로그아웃)` : '로그아웃'}
+            >
               로그아웃
             </button>
           ) : (
@@ -1255,30 +1382,7 @@ export function App() {
           const isRedDay = cell.dayOfWeek === 0 || Boolean(holiday);
           const isBlueDay = !isRedDay && cell.dayOfWeek === 6;
 
-          const handleJoinedCalendar = async (calendarId: string) => {
-    if (!userId) return;
-    try {
-      const [cals, mbs, evs, hls, atts, pending] = await Promise.all([
-        fetchCalendarsDelta(userId),
-        fetchCalendarMembersDelta(),
-        fetchEventsForCalendar(calendarId),
-        fetchDayHighlightsDelta(),
-        fetchAttachmentsDelta(),
-        listMyPendingInvitations().catch(() => []),
-      ]);
-      setCalendars((prev) => mergeDeltaRecords(prev, cals));
-      setMembers((prev) => mergeDeltaRecords(prev, mbs));
-      setEvents((prev) => mergeDeltaRecords(prev, evs));
-      setDayHighlights((prev) => mergeDayHighlights(prev, hls));
-      setAttachments((prev) => mergeDeltaRecords(prev, atts));
-      setPendingInvitations(pending);
-      setInitialInviteToken('');
-    } catch (err) {
-      console.error('Failed to refresh joined calendar:', err);
-    }
-  };
-
-  return (
+          return (
             <div
               key={cell.dateKey}
               className={[
@@ -1360,30 +1464,7 @@ export function App() {
                       (occ.event.location_lat !== null && occ.event.location_lng !== null)
                   );
 
-                  const handleJoinedCalendar = async (calendarId: string) => {
-    if (!userId) return;
-    try {
-      const [cals, mbs, evs, hls, atts, pending] = await Promise.all([
-        fetchCalendarsDelta(userId),
-        fetchCalendarMembersDelta(),
-        fetchEventsForCalendar(calendarId),
-        fetchDayHighlightsDelta(),
-        fetchAttachmentsDelta(),
-        listMyPendingInvitations().catch(() => []),
-      ]);
-      setCalendars((prev) => mergeDeltaRecords(prev, cals));
-      setMembers((prev) => mergeDeltaRecords(prev, mbs));
-      setEvents((prev) => mergeDeltaRecords(prev, evs));
-      setDayHighlights((prev) => mergeDayHighlights(prev, hls));
-      setAttachments((prev) => mergeDeltaRecords(prev, atts));
-      setPendingInvitations(pending);
-      setInitialInviteToken('');
-    } catch (err) {
-      console.error('Failed to refresh joined calendar:', err);
-    }
-  };
-
-  return (
+                  return (
                     <div
                       key={`${occ.event.id}-${occ.occurrenceStart}`}
                       className={`event-pill ${occ.event.is_completed ? 'done' : ''}`}
@@ -1546,7 +1627,13 @@ export function App() {
           profiles={babyProfiles}
           logs={babyLogs}
           userId={userId}
-          authorName={authEmail ? authEmail.split('@')[0] : '부모'}
+          authorName={
+            loggedInEmail
+              ? loggedInEmail.split('@')[0]
+              : authEmail
+                ? authEmail.split('@')[0]
+                : '부모'
+          }
           onSaveProfile={async (profile) => {
             setBabyProfiles((prev) => mergeDeltaRecords(prev, [profile]));
             await upsertBabyProfile(profile).catch(console.error);
@@ -1622,6 +1709,7 @@ export function App() {
         <div className="modal-backdrop" onClick={() => setShowAuthModal(false)}>
           <div className="auth-modal" onClick={(e) => e.stopPropagation()}>
             <h3>Supabase 계정 동기화</h3>
+            <p className="field-hint">한 번 로그인하면 PC를 껐다 켜도 자동 로그인됩니다.</p>
             {authError && <p className="auth-error">{authError}</p>}
             <input
               type="email"

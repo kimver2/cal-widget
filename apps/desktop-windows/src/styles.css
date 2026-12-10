@@ -1,12 +1,13 @@
 :root {
   --widget-opacity: 0.82;
-  --shell-bg: rgba(18, 22, 30, var(--widget-opacity));
-  --shell-border: rgba(255, 255, 255, 0.14);
+  --shell-bg-rgb: 18, 22, 30;
+  --shell-border-rgb: 255, 255, 255;
+  --cell-tint-rgb: 255, 255, 255;
   --text-primary: #f3f6fc;
   --text-muted: rgba(243, 246, 252, 0.65);
   --surface-bg: rgba(255, 255, 255, 0.06);
   --surface-hover: rgba(255, 255, 255, 0.12);
-  --cell-bg: rgba(255, 255, 255, 0.03);
+  --cell-bg: rgba(var(--cell-tint-rgb), calc(0.06 * var(--widget-opacity)));
   --cell-hover: rgba(255, 255, 255, 0.08);
   --modal-bg: #1a202c;
   --input-bg: rgba(255, 255, 255, 0.08);
@@ -38,28 +39,28 @@ body,
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--shell-bg);
-  backdrop-filter: blur(12px);
+  background: rgba(var(--shell-bg-rgb), var(--widget-opacity));
   border-radius: 14px;
-  border: 1px solid var(--shell-border);
+  border: 1px solid rgba(var(--shell-border-rgb), calc(0.06 + 0.14 * var(--widget-opacity)));
   color: var(--text-primary);
   padding: 10px 12px;
 }
 
 .widget-shell[data-theme='dark'] {
-  --shell-bg: rgba(15, 18, 25, 0.96);
-  --shell-border: rgba(255, 255, 255, 0.12);
-  backdrop-filter: none;
+  --shell-bg-rgb: 15, 18, 25;
+  --shell-border-rgb: 255, 255, 255;
+  --cell-tint-rgb: 255, 255, 255;
 }
 
 .widget-shell[data-theme='light'] {
-  --shell-bg: rgba(248, 250, 252, 0.94);
-  --shell-border: rgba(15, 23, 42, 0.14);
+  --shell-bg-rgb: 248, 250, 252;
+  --shell-border-rgb: 15, 23, 42;
+  --cell-tint-rgb: 15, 23, 42;
   --text-primary: #0f172a;
   --text-muted: #475569;
   --surface-bg: rgba(15, 23, 42, 0.06);
   --surface-hover: rgba(15, 23, 42, 0.12);
-  --cell-bg: rgba(15, 23, 42, 0.03);
+  --cell-bg: rgba(var(--cell-tint-rgb), calc(0.06 * var(--widget-opacity)));
   --cell-hover: rgba(15, 23, 42, 0.08);
   --modal-bg: #ffffff;
   --input-bg: rgba(15, 23, 42, 0.05);
@@ -143,6 +144,16 @@ button.danger-btn {
   align-items: center;
   gap: 4px;
   font-size: 11px;
+}
+
+.opacity-control input[type='range'] {
+  width: 72px;
+}
+
+.opacity-value {
+  min-width: 30px;
+  text-align: right;
+  color: var(--text-muted);
 }
 
 .settings-anchor {

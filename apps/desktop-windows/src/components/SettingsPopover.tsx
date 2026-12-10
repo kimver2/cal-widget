@@ -3,8 +3,10 @@ import type { ThemeMode, UserPreferences } from '@cal-widget/shared';
 
 interface SettingsPopoverProps {
   preferences: UserPreferences;
+  autostartEnabled: boolean;
   notificationPermission: NotificationPermission | 'unsupported';
   onUpdatePreferences: (patch: Partial<UserPreferences>) => Promise<void> | void;
+  onToggleAutostart: (enabled: boolean) => Promise<void> | void;
   onRequestNotificationPermission: () => Promise<unknown> | void;
   onClose: () => void;
 }
@@ -17,8 +19,10 @@ const THEME_OPTIONS: Array<{ value: ThemeMode; label: string }> = [
 
 export function SettingsPopover({
   preferences,
+  autostartEnabled,
   notificationPermission,
   onUpdatePreferences,
+  onToggleAutostart,
   onRequestNotificationPermission,
   onClose,
 }: SettingsPopoverProps) {
@@ -108,6 +112,19 @@ export function SettingsPopover({
             </button>
           ))}
         </div>
+      </div>
+
+      <div className="settings-group">
+        <span className="field-label">시작 프로그램</span>
+        <label className="checkbox-inline">
+          <input
+            type="checkbox"
+            checked={autostartEnabled}
+            onChange={(e) => void onToggleAutostart(e.target.checked)}
+          />
+          Windows 시작 시 자동 실행
+        </label>
+        <span className="field-hint">PC를 켤 때 CalWidget이 바탕화면에 자동으로 실행됩니다.</span>
       </div>
 
       <div className="settings-group">

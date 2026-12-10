@@ -3,6 +3,8 @@ use tauri::WebviewWindow;
 #[cfg(target_os = "windows")]
 mod imp {
     use super::WebviewWindow;
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
     use std::sync::atomic::{AtomicBool, Ordering};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
@@ -15,6 +17,9 @@ mod imp {
 
     static PINNED_STATE: AtomicBool = AtomicBool::new(true);
     const SUBCLASS_ID: usize = 0xCA1_D35C;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    const AUTOSTART_VALUE_NAME: &str = "CalWidget";
 
     unsafe extern "system" fn desktop_subclass_proc(
         hwnd: HWND,
@@ -135,6 +140,53 @@ mod imp {
         let _ = window.set_focus();
         Ok(())
     }
+
+    pub fn is_autostart_enabled() -> Result<bool, String> {
+        let output = Command::new("reg")
+            .args(["query", RUN_KEY, "/v", AUTOSTART_VALUE_NAME])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("reg query 실패: {}", e))?;
+        Ok(output.status.success())
+    }
+
+    pub fn set_autostart_enabled(enabled: bool) -> Result<(), String> {
+        if enabled {
+            let exe = std::env::current_exe()
+                .map_err(|e| format!("실행 파일 경로 확인 실패: {}", e))?;
+            let quoted = format!("\"{}\"", exe.to_string_lossy().replace('"', ""));
+            let output = Command::new("reg")
+                .args([
+                    "add",
+                    RUN_KEY,
+                    "/v",
+                    AUTOSTART_VALUE_NAME,
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &quoted,
+                    "/f",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("reg add 실패: {}", e))?;
+            if !output.status.success() {
+                return Err("시작 프로그램 레지스트리 등록에 실패했습니다.".to_string());
+            }
+            Ok(())
+        } else {
+            let output = Command::new("reg")
+                .args(["delete", RUN_KEY, "/v", AUTOSTART_VALUE_NAME, "/f"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("reg delete 실패: {}", e))?;
+            if output.status.success() || !is_autostart_enabled()? {
+                Ok(())
+            } else {
+                Err("시작 프로그램 레지스트리 해제에 실패했습니다.".to_string())
+            }
+        }
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -143,6 +195,7 @@ mod imp {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     static PINNED_STATE: AtomicBool = AtomicBool::new(true);
+    static AUTOSTART_STATE: AtomicBool = AtomicBool::new(true);
 
     pub fn is_desktop_pinned() -> bool {
         PINNED_STATE.load(Ordering::Relaxed)
@@ -164,6 +217,18 @@ mod imp {
         let _ = window.set_focus();
         Ok(())
     }
+
+    pub fn is_autostart_enabled() -> Result<bool, String> {
+        Ok(AUTOSTART_STATE.load(Ordering::Relaxed))
+    }
+
+    pub fn set_autostart_enabled(enabled: bool) -> Result<(), String> {
+        AUTOSTART_STATE.store(enabled, Ordering::Relaxed);
+        Ok(())
+    }
 }
 
-pub use imp::{bring_to_front_center, is_desktop_pinned, set_click_through, set_desktop_pinned};
+pub use imp::{
+    bring_to_front_center, is_autostart_enabled, is_desktop_pinned, set_autostart_enabled,
+    set_click_through, set_desktop_pinned,
+};

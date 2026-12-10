@@ -37,3 +37,45 @@ export async function onTrayPinChange(
     handler(Boolean(event.payload));
   });
 }
+
+export async function getAutostartEnabled(): Promise<boolean> {
+  if (!isTauriRuntime()) return true;
+  try {
+    return await invoke<boolean>('get_autostart_enabled');
+  } catch {
+    return true;
+  }
+}
+
+export async function setAutostartEnabled(enabled: boolean): Promise<boolean> {
+  if (!isTauriRuntime()) return enabled;
+  return invoke<boolean>('set_autostart_enabled', { enabled });
+}
+
+export async function onTrayAutostartChange(
+  handler: (enabled: boolean) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<boolean>('tray:autostart-changed', (event) => {
+    handler(Boolean(event.payload));
+  });
+}
+
+export async function loadAuthSession(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    return await invoke<string | null>('load_auth_session');
+  } catch {
+    return null;
+  }
+}
+
+export async function saveAuthSession(sessionJson: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke('save_auth_session', { sessionJson });
+}
+
+export async function clearAuthSession(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke('clear_auth_session');
+}

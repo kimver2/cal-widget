@@ -1,10 +1,52 @@
 mod win32_desktop;
 
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Emitter, Manager, WebviewWindow,
+    AppHandle, Emitter, Manager, WebviewWindow,
 };
+
+#[derive(Debug, Serialize, Deserialize)]
+struct AutostartPref {
+    enabled: bool,
+}
+
+fn ensure_app_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("앱 데이터 경로 확인 실패: {}", e))?;
+    if !dir.exists() {
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("앱 데이터 디렉터리 생성 실패: {}", e))?;
+    }
+    Ok(dir)
+}
+
+fn autostart_pref_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(ensure_app_data_dir(app)?.join("autostart_pref.json"))
+}
+
+fn auth_session_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(ensure_app_data_dir(app)?.join("auth_session.json"))
+}
+
+fn read_autostart_pref(app: &AppHandle) -> Option<bool> {
+    let path = autostart_pref_path(app).ok()?;
+    let raw = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str::<AutostartPref>(&raw)
+        .ok()
+        .map(|p| p.enabled)
+}
+
+fn write_autostart_pref(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    let path = autostart_pref_path(app)?;
+    let raw = serde_json::to_string(&AutostartPref { enabled })
+        .map_err(|e| format!("자동 실행 설정 직렬화 실패: {}", e))?;
+    std::fs::write(path, raw).map_err(|e| format!("자동 실행 설정 저장 실패: {}", e))
+}
 
 #[tauri::command]
 fn set_desktop_pinned(window: WebviewWindow, pinned: bool) -> Result<(), String> {
@@ -22,10 +64,67 @@ fn set_widget_opacity(_window: WebviewWindow, _opacity: f64) -> Result<(), Strin
     Ok(())
 }
 
+#[tauri::command]
+fn get_autostart_enabled(_app: AppHandle) -> Result<bool, String> {
+    win32_desktop::is_autostart_enabled()
+}
+
+#[tauri::command]
+fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    win32_desktop::set_autostart_enabled(enabled)?;
+    write_autostart_pref(&app, enabled)?;
+    Ok(enabled)
+}
+
+#[tauri::command]
+fn load_auth_session(app: AppHandle) -> Result<Option<String>, String> {
+    let path = auth_session_path(&app)?;
+    if !path.exists() {
+        return Ok(None);
+    }
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| format!("세션 파일 읽기 실패: {}", e))?;
+    let trimmed = raw.trim().to_string();
+    if trimmed.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(trimmed))
+    }
+}
+
+#[tauri::command]
+fn save_auth_session(app: AppHandle, session_json: String) -> Result<(), String> {
+    let path = auth_session_path(&app)?;
+    std::fs::write(path, session_json).map_err(|e| format!("세션 파일 저장 실패: {}", e))
+}
+
+#[tauri::command]
+fn clear_auth_session(app: AppHandle) -> Result<(), String> {
+    let path = auth_session_path(&app)?;
+    if path.exists() {
+        std::fs::remove_file(path).map_err(|e| format!("세션 파일 삭제 실패: {}", e))?;
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
+            // 최초 실행 시 자동 실행을 기본 활성화하고, 실행 파일 위치가 바뀐 경우에도 경로를 최신화합니다.
+            let handle = app.handle();
+            match read_autostart_pref(handle) {
+                None => {
+                    if win32_desktop::set_autostart_enabled(true).is_ok() {
+                        let _ = write_autostart_pref(handle, true);
+                    }
+                }
+                Some(true) => {
+                    let _ = win32_desktop::set_autostart_enabled(true);
+                }
+                Some(false) => {}
+            }
+
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.center();
                 let _ = win.show();
@@ -36,10 +135,18 @@ pub fn run() {
             let toggle_show = MenuItem::with_id(app, "toggle_show", "위젯 표시/숨기기", true, None::<&str>)?;
             let toggle_pin = MenuItem::with_id(app, "toggle_pin", "바탕화면 고정 전환", true, None::<&str>)?;
             let unlock_item = MenuItem::with_id(app, "unlock", "클릭 투과 잠금 해제", true, None::<&str>)?;
+            let toggle_autostart = MenuItem::with_id(app, "toggle_autostart", "시작 시 자동 실행 전환", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "종료", true, None::<&str>)?;
             let menu = Menu::with_items(
                 app,
-                &[&center_item, &toggle_show, &toggle_pin, &unlock_item, &quit_item],
+                &[
+                    &center_item,
+                    &toggle_show,
+                    &toggle_pin,
+                    &unlock_item,
+                    &toggle_autostart,
+                    &quit_item,
+                ],
             )?;
 
             let mut tray = TrayIconBuilder::new()
@@ -91,6 +198,16 @@ pub fn run() {
                             let _ = win.emit("tray:click-through-changed", false);
                         }
                     }
+                    "toggle_autostart" => {
+                        let current = win32_desktop::is_autostart_enabled().unwrap_or(false);
+                        let next = !current;
+                        if win32_desktop::set_autostart_enabled(next).is_ok() {
+                            let _ = write_autostart_pref(app, next);
+                            if let Some(win) = app.get_webview_window("main") {
+                                let _ = win.emit("tray:autostart-changed", next);
+                            }
+                        }
+                    }
                     "quit" => {
                         app.exit(0);
                     }
@@ -108,7 +225,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             set_desktop_pinned,
             set_click_through,
-            set_widget_opacity
+            set_widget_opacity,
+            get_autostart_enabled,
+            set_autostart_enabled,
+            load_auth_session,
+            save_auth_session,
+            clear_auth_session
         ])
         .run(tauri::generate_context!())
         .expect("error while running CalWidget Tauri application");
