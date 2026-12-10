@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -36,8 +37,15 @@ import androidx.compose.ui.unit.dp
 import com.calwidget.data.local.CalendarEntity
 import com.calwidget.data.local.EventEntity
 import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+
+private data class AgendaItem(
+    val event: EventEntity,
+    val displayDate: LocalDate,
+)
 
 @Composable
 fun AgendaTab(
@@ -49,21 +57,27 @@ fun AgendaTab(
 ) {
     val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
+    val today = remember { LocalDate.now() }
     val visibleCalendarIds = remember(calendars) {
         calendars.filter { it.isVisible }.map { it.id }.toSet()
     }
     val calendarMap = remember(calendars) { calendars.associateBy { it.id } }
 
-    val filtered = remember(events, visibleCalendarIds, calendars, searchQuery) {
+    val groupedByMonth = remember(events, visibleCalendarIds, calendars, searchQuery, today) {
         val q = searchQuery.trim().lowercase()
-        events.filter { ev ->
+        events.mapNotNull { ev ->
             val calOk = calendars.isEmpty() || ev.calendarId in visibleCalendarIds
             val queryOk = q.isEmpty() ||
                 ev.title.lowercase().contains(q) ||
                 ev.description.lowercase().contains(q) ||
                 (ev.location?.lowercase()?.contains(q) == true)
-            calOk && queryOk
+            if (!calOk || !queryOk) return@mapNotNull null
+
+            val displayDate = resolveAgendaDisplayDate(ev, today) ?: return@mapNotNull null
+            AgendaItem(event = ev, displayDate = displayDate)
         }
+            .sortedWith(compareBy<AgendaItem>({ it.displayDate }, { it.event.startAt }))
+            .groupBy { YearMonth.from(it.displayDate) }
     }
 
     Column(
@@ -80,10 +94,10 @@ fun AgendaTab(
             modifier = Modifier.fillMaxWidth()
         )
 
-        if (filtered.isEmpty()) {
+        if (groupedByMonth.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    text = if (searchQuery.isBlank()) "등록된 일정이 없습니다." else "검색 결과가 없습니다.",
+                    text = if (searchQuery.isBlank()) "다가오는 일정이 없습니다." else "검색 결과가 없습니다.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -93,54 +107,83 @@ fun AgendaTab(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(filtered, key = { it.id }) { ev ->
-                    val accentColor = parseColorHex(ev.colorOverride ?: calendarMap[ev.calendarId]?.color)
-                    val calName = calendarMap[ev.calendarId]?.name ?: "내 일정"
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenEditEvent(ev) }
-                    ) {
+                groupedByMonth.forEach { (yearMonth, monthItems) ->
+                    item(key = "header-$yearMonth") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(top = 8.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
+                            Text(
+                                text = "${yearMonth.year}년 ${yearMonth.monthValue}월",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+                            Text(
+                                text = "${monthItems.size}건",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    items(monthItems, key = { it.event.id }) { item ->
+                        val ev = item.event
+                        val accentColor = parseColorHex(ev.colorOverride ?: calendarMap[ev.calendarId]?.color)
+                        val calName = calendarMap[ev.calendarId]?.name ?: "내 일정"
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenEditEvent(ev) }
+                        ) {
+                            Row(
                                 modifier = Modifier
-                                    .width(4.dp)
-                                    .height(36.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(accentColor)
-                            )
-                            Checkbox(
-                                checked = ev.isCompleted,
-                                onCheckedChange = { onToggleComplete(ev, it) }
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = ev.title,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium,
-                                    textDecoration = if (ev.isCompleted) TextDecoration.LineThrough else null
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(4.dp)
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(accentColor)
                                 )
-                                Text(
-                                    text = "${formatAgendaDate(ev)} · $calName",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                Checkbox(
+                                    checked = ev.isCompleted,
+                                    onCheckedChange = { onToggleComplete(ev, it) }
                                 )
-                                if (!ev.location.isNullOrBlank()) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "📍 ${ev.location} (지도 열기)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.clickable { openGoogleMaps(context, ev.location) }
+                                        text = ev.title,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium,
+                                        textDecoration = if (ev.isCompleted) TextDecoration.LineThrough else null
                                     )
+                                    Text(
+                                        text = "${formatAgendaDate(ev, item.displayDate)} · $calName",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (!ev.location.isNullOrBlank()) {
+                                        Text(
+                                            text = "📍 ${ev.location} (지도 열기)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.clickable { openGoogleMaps(context, ev.location) }
+                                        )
+                                    }
                                 }
-                            }
-                            TextButton(onClick = { onShareEvent(ev) }) {
-                                Text("공유")
+                                TextButton(onClick = { onShareEvent(ev) }) {
+                                    Text("공유")
+                                }
                             }
                         }
                     }
@@ -151,11 +194,53 @@ fun AgendaTab(
     }
 }
 
-private fun formatAgendaDate(ev: EventEntity): String {
-    if (ev.isAllDay) return "${ev.startAt.take(10)} (종일)"
+private fun resolveAgendaDisplayDate(ev: EventEntity, today: LocalDate): LocalDate? {
+    val startDate = parseEventLocalDate(ev.startAt, ev.isAllDay) ?: return null
+    val endDate = parseEventLocalDate(ev.endAt, ev.isAllDay) ?: startDate
+    val isYearly = ev.rrule?.contains("FREQ=YEARLY", ignoreCase = true) == true
+
+    if (isYearly && startDate.isBefore(today)) {
+        val month = startDate.monthValue
+        val day = startDate.dayOfMonth
+        val thisYearDate = safeYearlyDate(today.year, month, day)
+        return if (!thisYearDate.isBefore(today)) {
+            thisYearDate
+        } else {
+            safeYearlyDate(today.year + 1, month, day)
+        }
+    }
+
+    if (endDate.isBefore(today)) {
+        return null
+    }
+    return if (startDate.isBefore(today)) today else startDate
+}
+
+private fun safeYearlyDate(year: Int, month: Int, dayOfMonth: Int): LocalDate {
+    val ym = YearMonth.of(year, month)
+    return LocalDate.of(year, month, dayOfMonth.coerceAtMost(ym.lengthOfMonth()))
+}
+
+private fun parseEventLocalDate(iso: String, isAllDay: Boolean): LocalDate? {
+    if (isAllDay) {
+        return runCatching { LocalDate.parse(iso.take(10)) }.getOrNull()
+    }
+    return runCatching {
+        Instant.parse(iso).atZone(ZoneId.systemDefault()).toLocalDate()
+    }.getOrElse {
+        runCatching { LocalDate.parse(iso.take(10)) }.getOrNull()
+    }
+}
+
+private fun formatAgendaDate(ev: EventEntity, displayDate: LocalDate): String {
+    val isYearly = ev.rrule?.contains("FREQ=YEARLY", ignoreCase = true) == true
+    if (ev.isAllDay) {
+        val suffix = if (isYearly) " (종일 · 매년 반복)" else " (종일)"
+        return "${displayDate}$suffix"
+    }
     return runCatching {
         Instant.parse(ev.startAt)
             .atZone(ZoneId.systemDefault())
             .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-    }.getOrDefault(ev.startAt.take(10))
+    }.getOrDefault(displayDate.toString())
 }
