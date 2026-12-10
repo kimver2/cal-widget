@@ -69,15 +69,63 @@ const REMINDER_PRESETS: Array<{ minutes: number; label: string }> = [
 ];
 const WEEKDAY_LABELS = ['일', '월', '화', '수', '목', '금', '토'];
 
-function toLocalDateTimeInput(iso: string): string {
+const TIME_SLOTS_15M: string[] = Array.from({ length: 96 }, (_, idx) => {
+  const totalMins = idx * 15;
+  const hh = String(Math.floor(totalMins / 60)).padStart(2, '0');
+  const mm = String(totalMins % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+});
+
+function parseHhmmToMinutes(hhmm: string): number {
+  const [hStr, mStr] = hhmm.split(':');
+  const h = Number.parseInt(hStr ?? '0', 10);
+  const m = Number.parseInt(mStr ?? '0', 10);
+  if (Number.isNaN(h) || Number.isNaN(m)) return 0;
+  return h * 60 + m;
+}
+
+function minutesToHhmm(totalMins: number): string {
+  const wrapped = ((totalMins % 1440) + 1440) % 1440;
+  const hh = String(Math.floor(wrapped / 60)).padStart(2, '0');
+  const mm = String(wrapped % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function formatTimeLabelKo(hhmm: string): string {
+  const mins = parseHhmmToMinutes(hhmm);
+  const h24 = Math.floor(mins / 60);
+  const m = mins % 60;
+  const period = h24 < 12 ? '오전' : '오후';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${period} ${h12}:${String(m).padStart(2, '0')}`;
+}
+
+function formatDurationKo(mins: number): string {
+  if (mins <= 0) return '0분';
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h > 0 && m > 0) return `${h}시간 ${m}분`;
+  if (h > 0) return `${h}시간`;
+  return `${m}분`;
+}
+
+function addDaysToDateKey(dateKey: string, days: number): string {
+  const [y, m, d] = dateKey.split('-').map((n) => Number.parseInt(n, 10));
+  if (!y || !m || !d) return dateKey;
+  const dt = new Date(y, m - 1, d + days);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
+    dt.getDate()
+  ).padStart(2, '0')}`;
+}
+
+function extractLocalDateAndTime(iso: string): { date: string; time: string } {
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${y}-${m}-${day}T${hh}:${mm}`;
+  if (Number.isNaN(d.getTime())) return { date: iso.slice(0, 10), time: '09:00' };
+  const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+  const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return { date, time };
 }
 
 function getUserCalendarRole(
@@ -158,32 +206,80 @@ export function EventDetailModal({
         : initialOccurrenceDateKey
       : initialDateKey
   );
-  const [endDate, setEndDate] = useState(
-    initialEvent
-      ? initialEvent.is_all_day
-        ? initialEvent.end_at.slice(0, 10)
-        : initialOccurrenceDateKey
-      : initialDateKey
-  );
-  const [startDateTime, setStartDateTime] = useState(
+  const [endDate, setEndDate] = useState(() => {
+    if (initialEvent) {
+      if (initialEvent.is_all_day) return initialEvent.end_at.slice(0, 10);
+      if (occurrenceStart) {
+        const duration = Math.max(
+          0,
+          Date.parse(initialEvent.end_at) - Date.parse(initialEvent.start_at)
+        );
+        return extractLocalDateAndTime(
+          new Date(Date.parse(occurrenceStart) + duration).toISOString()
+        ).date;
+      }
+      return extractLocalDateAndTime(initialEvent.end_at).date;
+    }
+    return initialDateKey;
+  });
+  const [startTime, setStartTime] = useState(() =>
     initialEvent && !initialEvent.is_all_day
-      ? toLocalDateTimeInput(occurrenceStart ?? initialEvent.start_at)
-      : `${initialDateKey}T09:00`
+      ? extractLocalDateAndTime(occurrenceStart ?? initialEvent.start_at).time
+      : '09:00'
   );
-  const [endDateTime, setEndDateTime] = useState(() => {
+  const [endTime, setEndTime] = useState(() => {
     if (initialEvent && !initialEvent.is_all_day) {
       if (occurrenceStart) {
         const duration = Math.max(
           0,
           Date.parse(initialEvent.end_at) - Date.parse(initialEvent.start_at)
         );
-        const endIso = new Date(Date.parse(occurrenceStart) + duration).toISOString();
-        return toLocalDateTimeInput(endIso);
+        return extractLocalDateAndTime(
+          new Date(Date.parse(occurrenceStart) + duration).toISOString()
+        ).time;
       }
-      return toLocalDateTimeInput(initialEvent.end_at);
+      return extractLocalDateAndTime(initialEvent.end_at).time;
     }
-    return `${initialDateKey}T10:00`;
+    return '10:00';
   });
+
+  const startTimeOptions = useMemo(() => {
+    if (TIME_SLOTS_15M.includes(startTime)) return TIME_SLOTS_15M;
+    return [...TIME_SLOTS_15M, startTime].sort();
+  }, [startTime]);
+
+  const endTimeOptions = useMemo(() => {
+    const startMins = parseHhmmToMinutes(startTime);
+    const base =
+      endDate === startDate
+        ? TIME_SLOTS_15M.filter((slot) => parseHhmmToMinutes(slot) >= startMins)
+        : TIME_SLOTS_15M;
+    if (base.includes(endTime)) return base;
+    return [...base, endTime].sort();
+  }, [startDate, endDate, startTime, endTime]);
+
+  const handleStartDateChange = (nextDate: string) => {
+    setStartDate(nextDate);
+    if (endDate < nextDate) {
+      setEndDate(nextDate);
+    }
+  };
+
+  const handleStartTimeChange = (nextTime: string) => {
+    const prevStartMs = Date.parse(`${startDate}T${startTime}`);
+    const prevEndMs = Date.parse(`${endDate}T${endTime}`);
+    const prevDurationMins =
+      !Number.isNaN(prevStartMs) && !Number.isNaN(prevEndMs) && prevEndMs > prevStartMs
+        ? Math.max(30, Math.round((prevEndMs - prevStartMs) / 60_000))
+        : 60;
+
+    setStartTime(nextTime);
+    const nextStartMins = parseHhmmToMinutes(nextTime);
+    const totalEndMins = nextStartMins + prevDurationMins;
+    const dayOffset = Math.floor(totalEndMins / 1440);
+    setEndDate(dayOffset > 0 ? addDaysToDateKey(startDate, dayOffset) : startDate);
+    setEndTime(minutesToHhmm(totalEndMins));
+  };
 
   const [editScope, setEditScope] = useState<'this_occurrence' | 'all_occurrences'>(
     isRecurringMaster && isRecurringInstance ? 'this_occurrence' : 'all_occurrences'
@@ -384,14 +480,16 @@ export function EventDetailModal({
       nextStartAt = `${startDate}T00:00:00.000Z`;
       nextEndAt = `${endDate}T23:59:59.999Z`;
     } else {
-      const sMs = Date.parse(startDateTime);
-      const eMs = Date.parse(endDateTime);
+      const startLocalStr = `${startDate}T${startTime}`;
+      const endLocalStr = `${endDate}T${endTime}`;
+      const sMs = Date.parse(startLocalStr);
+      const eMs = Date.parse(endLocalStr);
       if (Number.isNaN(sMs) || Number.isNaN(eMs) || eMs < sMs) {
         setValidationError('종료 시각은 시작 시각 이후여야 합니다.');
         return;
       }
-      nextStartAt = new Date(startDateTime).toISOString();
-      nextEndAt = new Date(endDateTime).toISOString();
+      nextStartAt = new Date(startLocalStr).toISOString();
+      nextEndAt = new Date(endLocalStr).toISOString();
     }
 
     const normalizedLocation = locationQuery.trim() || null;
@@ -641,11 +739,7 @@ export function EventDetailModal({
                 <input
                   type="date"
                   value={startDate}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setStartDate(next);
-                    if (endDate < next) setEndDate(next);
-                  }}
+                  onChange={(e) => handleStartDateChange(e.target.value)}
                   disabled={isReadOnly}
                 />
               </div>
@@ -661,24 +755,60 @@ export function EventDetailModal({
               </div>
             </div>
           ) : (
-            <div className="form-grid-2">
-              <div className="form-row">
-                <label className="field-label">시작 일시</label>
+            <div className="datetime-picker-stack">
+              <div className="datetime-picker-row">
+                <span className="field-label">시작</span>
                 <input
-                  type="datetime-local"
-                  value={startDateTime}
-                  onChange={(e) => setStartDateTime(e.target.value)}
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => handleStartDateChange(e.target.value)}
                   disabled={isReadOnly}
                 />
+                <select
+                  className="time-select"
+                  value={startTime}
+                  onChange={(e) => handleStartTimeChange(e.target.value)}
+                  disabled={isReadOnly}
+                >
+                  {startTimeOptions.map((slot) => (
+                    <option key={slot} value={slot}>
+                      {formatTimeLabelKo(slot)}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <div className="form-row">
-                <label className="field-label">종료 일시</label>
+              <div className="datetime-picker-row">
+                <span className="field-label">종료</span>
                 <input
-                  type="datetime-local"
-                  value={endDateTime}
-                  onChange={(e) => setEndDateTime(e.target.value)}
+                  type="date"
+                  value={endDate}
+                  min={startDate}
+                  onChange={(e) => setEndDate(e.target.value)}
                   disabled={isReadOnly}
                 />
+                <select
+                  className="time-select"
+                  value={endTime}
+                  onChange={(e) => setEndTime(e.target.value)}
+                  disabled={isReadOnly}
+                >
+                  {endTimeOptions.map((slot) => {
+                    const diffMins = Math.round(
+                      (Date.parse(`${endDate}T${slot}`) - Date.parse(`${startDate}T${startTime}`)) /
+                        60_000
+                    );
+                    const durSuffix =
+                      endDate === startDate && diffMins > 0
+                        ? ` (${formatDurationKo(diffMins)})`
+                        : '';
+                    return (
+                      <option key={slot} value={slot}>
+                        {formatTimeLabelKo(slot)}
+                        {durSuffix}
+                      </option>
+                    );
+                  })}
+                </select>
               </div>
             </div>
           )}

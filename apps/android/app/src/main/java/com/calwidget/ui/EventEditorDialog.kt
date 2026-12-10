@@ -13,9 +13,15 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -30,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,16 +45,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.calwidget.data.local.CalendarEntity
 import com.calwidget.data.local.EventEntity
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 private val REMINDER_PRESETS = listOf(
@@ -74,6 +82,10 @@ private val COLOR_PRESETS = listOf(
     "#8B5CF6",
     "#EC4899",
 )
+
+private val ALL_TIME_SLOTS_15M: List<LocalTime> = (0 until 96).map { idx ->
+    LocalTime.of((idx * 15) / 60, (idx * 15) % 60)
+}
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -110,16 +122,20 @@ fun EventEditorDialog(
     var showStartDatePicker by remember { mutableStateOf(false) }
     var showEndDatePicker by remember { mutableStateOf(false) }
 
-    var startTimeText by remember {
+    var startTime by remember {
         mutableStateOf(
-            initialEvent?.takeIf { !it.isAllDay }?.let { extractTimeText(it.startAt) } ?: "09:00"
+            initialEvent?.takeIf { !it.isAllDay }?.let { extractLocalTime(it.startAt) }
+                ?: LocalTime.of(9, 0)
         )
     }
-    var endTimeText by remember {
+    var endTime by remember {
         mutableStateOf(
-            initialEvent?.takeIf { !it.isAllDay }?.let { extractTimeText(it.endAt) } ?: "10:00"
+            initialEvent?.takeIf { !it.isAllDay }?.let { extractLocalTime(it.endAt) }
+                ?: LocalTime.of(10, 0)
         )
     }
+    var showStartTimePicker by remember { mutableStateOf(false) }
+    var showEndTimePicker by remember { mutableStateOf(false) }
     var rrule by remember { mutableStateOf(initialEvent?.rrule ?: "") }
     var colorOverride by remember { mutableStateOf(initialEvent?.colorOverride) }
     var locationText by remember {
@@ -195,20 +211,28 @@ fun EventEditorDialog(
 
                 if (!isAllDay) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = startTimeText,
-                            onValueChange = { startTimeText = it },
-                            label = { Text("시작 시각 (HH:mm)") },
-                            singleLine = true,
+                        OutlinedButton(
+                            onClick = { showStartTimePicker = true },
                             modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = endTimeText,
-                            onValueChange = { endTimeText = it },
-                            label = { Text("종료 시각 (HH:mm)") },
-                            singleLine = true,
+                        ) {
+                            Text(
+                                text = "시작: ${formatTimeLabelKo(startTime)}",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontFeatureSettings = "tnum"
+                                )
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { showEndTimePicker = true },
                             modifier = Modifier.weight(1f)
-                        )
+                        ) {
+                            Text(
+                                text = "종료: ${formatTimeLabelKo(endTime)}",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontFeatureSettings = "tnum"
+                                )
+                            )
+                        }
                     }
                 }
 
@@ -308,7 +332,7 @@ fun EventEditorDialog(
                         onClick = { onShare(initialEvent) },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("👥 이 일정 공유하기")
+                        Text("이 일정 공유하기")
                     }
                 }
             }
@@ -340,15 +364,9 @@ fun EventEditorDialog(
                         endIso = "${endDate}T23:59:59.999Z"
                         tz = "UTC"
                     } else {
-                        val sTime = runCatching { LocalTime.parse(startTimeText.trim()) }.getOrNull()
-                        val eTime = runCatching { LocalTime.parse(endTimeText.trim()) }.getOrNull()
-                        if (sTime == null || eTime == null) {
-                            errorMessage = "시각을 HH:mm 형식으로 입력해 주세요."
-                            return@TextButton
-                        }
                         val zone = ZoneId.systemDefault()
-                        val sInst = LocalDateTime.of(startDate, sTime).atZone(zone).toInstant()
-                        val eInst = LocalDateTime.of(endDate, eTime).atZone(zone).toInstant()
+                        val sInst = LocalDateTime.of(startDate, startTime).atZone(zone).toInstant()
+                        val eInst = LocalDateTime.of(endDate, endTime).atZone(zone).toInstant()
                         if (eInst.isBefore(sInst)) {
                             errorMessage = "종료 시각은 시작 시각 이후여야 합니다."
                             return@TextButton
@@ -465,6 +483,143 @@ fun EventEditorDialog(
             DatePicker(state = state)
         }
     }
+
+    if (showStartTimePicker) {
+        val slots = remember(startTime) {
+            if (startTime in ALL_TIME_SLOTS_15M) ALL_TIME_SLOTS_15M
+            else (ALL_TIME_SLOTS_15M + startTime).sorted()
+        }
+        TimeSlotPickerDialog(
+            title = "시작 시각 선택",
+            slots = slots,
+            selectedTime = startTime,
+            durationLabelFor = { null },
+            onSelect = { picked ->
+                val prevDurationMins = Duration.between(
+                    LocalDateTime.of(startDate, startTime),
+                    LocalDateTime.of(endDate, endTime)
+                ).toMinutes().let { if (it > 0) it.coerceAtLeast(30L) else 60L }
+
+                startTime = picked
+                val newEndDt = LocalDateTime.of(startDate, picked).plusMinutes(prevDurationMins)
+                endDate = newEndDt.toLocalDate()
+                endTime = newEndDt.toLocalTime()
+                showStartTimePicker = false
+            },
+            onDismiss = { showStartTimePicker = false }
+        )
+    }
+
+    if (showEndTimePicker) {
+        val slots = remember(startDate, endDate, startTime, endTime) {
+            val base = if (endDate == startDate) {
+                ALL_TIME_SLOTS_15M.filter { !it.isBefore(startTime) }
+            } else {
+                ALL_TIME_SLOTS_15M
+            }
+            if (endTime in base) base else (base + endTime).sorted()
+        }
+        TimeSlotPickerDialog(
+            title = "종료 시각 선택",
+            slots = slots,
+            selectedTime = endTime,
+            durationLabelFor = { candidate ->
+                if (endDate == startDate) {
+                    val mins = Duration.between(startTime, candidate).toMinutes()
+                    if (mins > 0) formatDurationKo(mins) else null
+                } else {
+                    null
+                }
+            },
+            onSelect = { picked ->
+                endTime = picked
+                showEndTimePicker = false
+            },
+            onDismiss = { showEndTimePicker = false }
+        )
+    }
+}
+
+@Composable
+private fun TimeSlotPickerDialog(
+    title: String,
+    slots: List<LocalTime>,
+    selectedTime: LocalTime,
+    durationLabelFor: (LocalTime) -> String?,
+    onSelect: (LocalTime) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(selectedTime, slots) {
+        val idx = slots.indexOf(selectedTime)
+        if (idx >= 0) {
+            listState.scrollToItem((idx - 2).coerceAtLeast(0))
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                items(slots, key = { it.toString() }) { slot ->
+                    val isSelected = slot == selectedTime
+                    val durationText = durationLabelFor(slot)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surface
+                            )
+                            .clickable { onSelect(slot) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = formatTimeLabelKo(slot),
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontFeatureSettings = "tnum"
+                            ),
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                        if (durationText != null) {
+                            Text(
+                                text = durationText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("닫기")
+            }
+        }
+    )
 }
 
 fun openGoogleMaps(context: Context, query: String) {
@@ -486,11 +641,29 @@ private fun extractLocalDate(iso: String, isAllDay: Boolean): LocalDate {
     }
 }
 
-private fun extractTimeText(iso: String): String {
+private fun extractLocalTime(iso: String): LocalTime {
     return runCatching {
         Instant.parse(iso)
             .atZone(ZoneId.systemDefault())
             .toLocalTime()
-            .format(DateTimeFormatter.ofPattern("HH:mm"))
-    }.getOrDefault("09:00")
+            .withSecond(0)
+            .withNano(0)
+    }.getOrDefault(LocalTime.of(9, 0))
+}
+
+private fun formatTimeLabelKo(time: LocalTime): String {
+    val h24 = time.hour
+    val period = if (h24 < 12) "오전" else "오후"
+    val h12 = if (h24 % 12 == 0) 12 else h24 % 12
+    return "$period $h12:${time.minute.toString().padStart(2, '0')}"
+}
+
+private fun formatDurationKo(minutes: Long): String {
+    val h = minutes / 60
+    val m = minutes % 60
+    return when {
+        h > 0 && m > 0 -> "${h}시간 ${m}분"
+        h > 0 -> "${h}시간"
+        else -> "${m}분"
+    }
 }
