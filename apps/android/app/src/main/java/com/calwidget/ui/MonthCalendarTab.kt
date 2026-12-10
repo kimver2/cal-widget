@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.calwidget.data.local.BabyProfileEntity
 import com.calwidget.data.local.CalendarEntity
 import com.calwidget.data.local.DayHighlightEntity
 import com.calwidget.data.local.EventEntity
@@ -59,6 +60,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 private val HIGHLIGHT_SWATCHES = listOf(
@@ -84,12 +86,14 @@ fun MonthCalendarTab(
     calendars: List<CalendarEntity>,
     events: List<EventEntity>,
     highlights: List<DayHighlightEntity>,
+    babyProfile: BabyProfileEntity? = null,
     onChangeMonth: (YearMonth) -> Unit,
     onSelectDate: (LocalDate) -> Unit,
     onToggleCalendarVisibility: (CalendarEntity) -> Unit,
     onCreateCalendar: (name: String, color: String, kind: String) -> Unit,
     onToggleEventComplete: (EventEntity, Boolean) -> Unit,
     onOpenCreateEvent: (LocalDate) -> Unit,
+    onOpenCreateAnniversary: (LocalDate) -> Unit,
     onOpenEditEvent: (EventEntity) -> Unit,
     onShareEvent: (EventEntity) -> Unit,
     onSelectDayHighlight: (String, String) -> Unit,
@@ -371,9 +375,22 @@ fun MonthCalendarTab(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
+                val babyAgeText = babyProfile?.let { prof ->
+                    runCatching {
+                        val b = LocalDate.parse(prof.birthDate.take(10))
+                        val days = ChronoUnit.DAYS.between(b, selectedDate).toInt() + 1
+                        when {
+                            days < 1 -> null
+                            days == 1 -> "👶 ${prof.name} 태어난 날 🎉"
+                            days == 50 || days == 100 || days == 200 || days == 300 -> "👶 ${prof.name} ${days}일 🎉"
+                            else -> "👶 ${prof.name} 생후 D+${days}일"
+                        }
+                    }.getOrNull()
+                }
                 val sub = listOfNotNull(
                     selectedHoliday,
-                    selectedLunar?.let { "음력 ${it.label}" }
+                    selectedLunar?.let { "음력 ${it.label}" },
+                    babyAgeText,
                 ).joinToString(" · ")
                 if (sub.isNotEmpty()) {
                     Text(
@@ -383,9 +400,12 @@ fun MonthCalendarTab(
                     )
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 TextButton(onClick = { showHighlightDialog = true }) {
                     Text("배경색", fontSize = 12.sp)
+                }
+                TextButton(onClick = { onOpenCreateAnniversary(selectedDate) }) {
+                    Text("🎂 기념일", fontSize = 12.sp)
                 }
                 TextButton(onClick = { onOpenCreateEvent(selectedDate) }) {
                     Text("+ 일정", fontSize = 12.sp, fontWeight = FontWeight.Bold)

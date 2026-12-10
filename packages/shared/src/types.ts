@@ -190,3 +190,35 @@ export interface UpcomingReminder {
   reminderMinutes: number;
   triggerAt: string;
 }
+
+export type BabyLogCategory = 'feed' | 'food' | 'sleep' | 'diaper' | 'temp' | 'medicine' | 'memo';
+
+export type DiaperKind = 'pee' | 'poop' | 'both';
+
+export interface BabyProfile {
+  id: string;
+  name: string;
+  birth_date: string;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export interface BabyLog {
+  id: string;
+  baby_id: string | null;
+  category: BabyLogCategory;
+  started_at: string;
+  ended_at: string | null;
+  amount_ml: number | null;
+  temperature: number | null;
+  food_text: string | null;
+  diaper_kind: DiaperKind | null;
+  memo: string;
+  recorded_by: string;
+  recorded_by_name: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}

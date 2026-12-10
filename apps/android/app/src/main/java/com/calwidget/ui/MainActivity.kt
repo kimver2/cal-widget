@@ -208,16 +208,20 @@ private fun CalCompanionScreen(
     val calendars by db.calendarDao().observeActiveCalendars().collectAsState(initial = emptyList())
     val events by db.eventDao().observeActiveEvents().collectAsState(initial = emptyList())
     val highlights by db.dayHighlightDao().observeActiveHighlights().collectAsState(initial = emptyList())
+    val babyProfiles by db.babyProfileDao().observeActiveProfiles().collectAsState(initial = emptyList())
+    val babyLogs by db.babyLogDao().observeActiveLogs().collectAsState(initial = emptyList())
+    val activeBabyProfile = babyProfiles.firstOrNull()
 
     val sessionStatusFlow = repo.sessionStatus
     val sessionStatus by (sessionStatusFlow?.collectAsState() ?: remember { mutableStateOf<SessionStatus?>(null) })
 
-    var activeTab by remember { mutableIntStateOf(0) } // 0=캘린더, 1=일정, 2=설정
+    var activeTab by remember { mutableIntStateOf(0) } // 0=캘린더, 1=육아, 2=일정, 3=설정
     var currentMonth by remember { mutableStateOf(YearMonth.now()) }
     var selectedDate by remember { mutableStateOf(LocalDate.now()) }
 
     var editingEvent by remember { mutableStateOf<EventEntity?>(null) }
     var createForDate by remember { mutableStateOf<LocalDate?>(null) }
+    var createAnniversaryPreset by remember { mutableStateOf(false) }
     var sharingEvent by remember { mutableStateOf<EventEntity?>(null) }
     var isAuthBusy by remember { mutableStateOf(false) }
     var authErrorMessage by remember { mutableStateOf<String?>(null) }
@@ -268,7 +272,8 @@ private fun CalCompanionScreen(
                     Text(
                         text = when (activeTab) {
                             0 -> "CalWidget"
-                            1 -> "전체 일정"
+                            1 -> "👶 육아 일지"
+                            2 -> "전체 일정"
                             else -> "설정 및 동기화"
                         },
                         fontWeight = FontWeight.Bold
@@ -292,7 +297,7 @@ private fun CalCompanionScreen(
                             Text("동기화")
                         }
                     } else {
-                        TextButton(onClick = { activeTab = 2 }) {
+                        TextButton(onClick = { activeTab = 3 }) {
                             Text("로그인")
                         }
                     }
@@ -310,22 +315,29 @@ private fun CalCompanionScreen(
                 NavigationBarItem(
                     selected = activeTab == 1,
                     onClick = { activeTab = 1 },
-                    icon = { Text("📝", fontSize = 18.sp) },
-                    label = { Text("일정") }
+                    icon = { Text("👶", fontSize = 18.sp) },
+                    label = { Text("육아") }
                 )
                 NavigationBarItem(
                     selected = activeTab == 2,
                     onClick = { activeTab = 2 },
+                    icon = { Text("📝", fontSize = 18.sp) },
+                    label = { Text("일정") }
+                )
+                NavigationBarItem(
+                    selected = activeTab == 3,
+                    onClick = { activeTab = 3 },
                     icon = { Text("⚙", fontSize = 18.sp) },
                     label = { Text("설정") }
                 )
             }
         },
         floatingActionButton = {
-            if (activeTab != 2) {
+            if (activeTab == 0 || activeTab == 2) {
                 FloatingActionButton(
                     onClick = {
                         editingEvent = null
+                        createAnniversaryPreset = false
                         createForDate = selectedDate
                     }
                 ) {
@@ -350,6 +362,7 @@ private fun CalCompanionScreen(
                     calendars = calendars,
                     events = events,
                     highlights = highlights,
+                    babyProfile = activeBabyProfile,
                     onChangeMonth = { currentMonth = it },
                     onSelectDate = { date ->
                         selectedDate = date
@@ -384,10 +397,17 @@ private fun CalCompanionScreen(
                     },
                     onOpenCreateEvent = { date ->
                         editingEvent = null
+                        createAnniversaryPreset = false
+                        createForDate = date
+                    },
+                    onOpenCreateAnniversary = { date ->
+                        editingEvent = null
+                        createAnniversaryPreset = true
                         createForDate = date
                     },
                     onOpenEditEvent = { ev ->
                         createForDate = null
+                        createAnniversaryPreset = false
                         editingEvent = ev
                     },
                     onShareEvent = { ev ->
@@ -405,7 +425,92 @@ private fun CalCompanionScreen(
                     }
                 )
 
-                1 -> AgendaTab(
+                1 -> BabyCareTab(
+                    babyProfile = activeBabyProfile,
+                    logs = babyLogs,
+                    onSaveProfile = { name, birthDate ->
+                        scope.launch {
+                            repo.upsertBabyProfile(activeBabyProfile, name, birthDate)
+                            onWidgetRefresh()
+                            snackbarHostState.showSnackbar("아기 프로필을 저장했습니다.")
+                        }
+                    },
+                    onRegisterMilestones = { name, birthDate ->
+                        scope.launch {
+                            val count = repo.registerBabyMilestonesAndVaccines(defaultCalendarId, name, birthDate)
+                            onWidgetRefresh()
+                            snackbarHostState.showSnackbar(
+                                if (count > 0) "기념일·예방접종 ${count}건을 달력에 등록했습니다." else "이미 모든 기념일·예방접종이 등록되어 있습니다."
+                            )
+                        }
+                    },
+                    onAddFeed = { ml, memo ->
+                        scope.launch {
+                            repo.addBabyLog(
+                                category = "feed",
+                                babyId = activeBabyProfile?.id,
+                                amountMl = ml,
+                                memo = memo,
+                            )
+                            onWidgetRefresh()
+                        }
+                    },
+                    onAddFood = { food, memo ->
+                        scope.launch {
+                            repo.addBabyLog(
+                                category = "food",
+                                babyId = activeBabyProfile?.id,
+                                foodText = food,
+                                memo = memo,
+                            )
+                            onWidgetRefresh()
+                        }
+                    },
+                    onStartSleep = {
+                        scope.launch {
+                            repo.addBabyLog(
+                                category = "sleep",
+                                babyId = activeBabyProfile?.id,
+                            )
+                            onWidgetRefresh()
+                        }
+                    },
+                    onEndSleep = { activeLog ->
+                        scope.launch {
+                            repo.endActiveSleep(activeLog)
+                            onWidgetRefresh()
+                        }
+                    },
+                    onAddDiaper = { kind ->
+                        scope.launch {
+                            repo.addBabyLog(
+                                category = "diaper",
+                                babyId = activeBabyProfile?.id,
+                                diaperKind = kind,
+                            )
+                            onWidgetRefresh()
+                        }
+                    },
+                    onAddTempOrMed = { temp, memo ->
+                        scope.launch {
+                            repo.addBabyLog(
+                                category = if (temp != null) "temp" else "medicine",
+                                babyId = activeBabyProfile?.id,
+                                temperature = temp,
+                                memo = memo,
+                            )
+                            onWidgetRefresh()
+                        }
+                    },
+                    onDeleteLog = { target ->
+                        scope.launch {
+                            repo.softDeleteBabyLog(target)
+                            onWidgetRefresh()
+                        }
+                    }
+                )
+
+                2 -> AgendaTab(
                     calendars = calendars,
                     events = events,
                     onToggleComplete = { ev, checked ->
@@ -514,11 +619,13 @@ private fun CalCompanionScreen(
         EventEditorDialog(
             initialEvent = editingEvent,
             initialDate = createForDate ?: selectedDate,
+            isAnniversaryPreset = createAnniversaryPreset,
             calendars = calendars,
             defaultCalendarId = defaultCalendarId,
             userId = repo.currentUserId(),
             onSave = { saved ->
                 createForDate = null
+                createAnniversaryPreset = false
                 editingEvent = null
                 scope.launch {
                     repo.upsertLocalAndPush(saved)
@@ -527,6 +634,7 @@ private fun CalCompanionScreen(
             },
             onDelete = { target ->
                 createForDate = null
+                createAnniversaryPreset = false
                 editingEvent = null
                 scope.launch {
                     repo.softDeleteEvent(target)
@@ -535,11 +643,13 @@ private fun CalCompanionScreen(
             },
             onShare = { target ->
                 createForDate = null
+                createAnniversaryPreset = false
                 editingEvent = null
                 sharingEvent = target
             },
             onDismiss = {
                 createForDate = null
+                createAnniversaryPreset = false
                 editingEvent = null
             }
         )
@@ -550,7 +660,7 @@ private fun CalCompanionScreen(
         ShareEventDialog(
             event = targetShareEvent,
             repo = repo,
-            onOpenLoginTab = { activeTab = 2 },
+            onOpenLoginTab = { activeTab = 3 },
             onShared = { count ->
                 sharingEvent = null
                 scope.launch {

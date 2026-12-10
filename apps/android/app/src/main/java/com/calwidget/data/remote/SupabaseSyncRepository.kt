@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.calwidget.BuildConfig
+import com.calwidget.data.local.BabyLogEntity
+import com.calwidget.data.local.BabyProfileEntity
 import com.calwidget.data.local.CalDatabase
 import com.calwidget.data.local.CalendarEntity
 import com.calwidget.data.local.DayHighlightEntity
@@ -35,6 +37,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 import kotlin.coroutines.resume
 
@@ -119,6 +122,8 @@ class SupabaseSyncRepository(context: Context) {
     private val dao = db.eventDao()
     private val calendarDao = db.calendarDao()
     private val highlightDao = db.dayHighlightDao()
+    private val babyProfileDao = db.babyProfileDao()
+    private val babyLogDao = db.babyLogDao()
     private val prefs = appContext.getSharedPreferences("calwidget_sync", Context.MODE_PRIVATE)
 
     val client: SupabaseClient? = getOrCreateClient()
@@ -198,6 +203,8 @@ class SupabaseSyncRepository(context: Context) {
         dao.clearAll()
         calendarDao.clearAll()
         highlightDao.clearAll()
+        babyProfileDao.clearAll()
+        babyLogDao.clearAll()
     }
 
     suspend fun registerFcmToken(fcmToken: String, deviceName: String?) {
@@ -340,6 +347,30 @@ class SupabaseSyncRepository(context: Context) {
         if (remoteHighlights.isNotEmpty()) {
             highlightDao.mergeDeltaLww(remoteHighlights)
         }
+
+        val lastBabyProfileUpdated = babyProfileDao.getLastUpdatedAt()
+        val remoteBabyProfiles = runCatching {
+            c.postgrest["baby_profiles"].select {
+                if (lastBabyProfileUpdated != null) {
+                    filter { gt("updated_at", lastBabyProfileUpdated) }
+                }
+            }.decodeList<BabyProfileEntity>()
+        }.getOrDefault(emptyList())
+        if (remoteBabyProfiles.isNotEmpty()) {
+            babyProfileDao.mergeDeltaLww(remoteBabyProfiles)
+        }
+
+        val lastBabyLogUpdated = babyLogDao.getLastUpdatedAt()
+        val remoteBabyLogs = runCatching {
+            c.postgrest["baby_logs"].select {
+                if (lastBabyLogUpdated != null) {
+                    filter { gt("updated_at", lastBabyLogUpdated) }
+                }
+            }.decodeList<BabyLogEntity>()
+        }.getOrDefault(emptyList())
+        if (remoteBabyLogs.isNotEmpty()) {
+            babyLogDao.mergeDeltaLww(remoteBabyLogs)
+        }
     }
 
     suspend fun upsertLocalAndPush(event: EventEntity) {
@@ -469,6 +500,156 @@ class SupabaseSyncRepository(context: Context) {
                 onConflict = "calendar_id,date_key"
             }
         }
+    }
+
+    suspend fun upsertBabyProfile(
+        existing: BabyProfileEntity?,
+        name: String,
+        birthDate: String,
+    ): BabyProfileEntity {
+        val nowIso = Instant.now().toString()
+        val uid = currentUserId()
+        val cleanName = name.trim().ifEmpty { "우리 아기" }
+        val entity = existing?.copy(
+            name = cleanName,
+            birthDate = birthDate,
+            updatedAt = nowIso,
+            deletedAt = null,
+        ) ?: BabyProfileEntity(
+            id = UUID.randomUUID().toString(),
+            name = cleanName,
+            birthDate = birthDate,
+            createdBy = uid ?: "local",
+            createdAt = nowIso,
+            updatedAt = nowIso,
+            deletedAt = null,
+        )
+        babyProfileDao.upsert(entity)
+        val c = client
+        if (c != null && uid != null) {
+            runCatching { c.postgrest["baby_profiles"].upsert(entity) }
+        }
+        return entity
+    }
+
+    suspend fun addBabyLog(
+        category: String,
+        babyId: String?,
+        startedAtIso: String = Instant.now().toString(),
+        endedAtIso: String? = null,
+        amountMl: Int? = null,
+        temperature: Double? = null,
+        foodText: String? = null,
+        diaperKind: String? = null,
+        memo: String = "",
+    ): BabyLogEntity {
+        val nowIso = Instant.now().toString()
+        val uid = currentUserId()
+        val displayAuthor = currentUserEmail()?.substringBefore('@') ?: "부모"
+        val entity = BabyLogEntity(
+            id = UUID.randomUUID().toString(),
+            babyId = babyId,
+            category = category,
+            startedAt = startedAtIso,
+            endedAt = endedAtIso,
+            amountMl = amountMl,
+            temperature = temperature,
+            foodText = foodText?.trim()?.ifEmpty { null },
+            diaperKind = diaperKind,
+            memo = memo.trim(),
+            recordedBy = uid ?: "local",
+            recordedByName = displayAuthor,
+            createdAt = nowIso,
+            updatedAt = nowIso,
+            deletedAt = null,
+        )
+        babyLogDao.upsert(entity)
+        val c = client
+        if (c != null && uid != null) {
+            runCatching { c.postgrest["baby_logs"].upsert(entity) }
+        }
+        return entity
+    }
+
+    suspend fun endActiveSleep(log: BabyLogEntity): BabyLogEntity {
+        val nowIso = Instant.now().toString()
+        val updated = log.copy(
+            endedAt = nowIso,
+            updatedAt = nowIso,
+        )
+        babyLogDao.upsert(updated)
+        val c = client
+        if (c != null && currentUserId() != null) {
+            runCatching { c.postgrest["baby_logs"].upsert(updated) }
+        }
+        return updated
+    }
+
+    suspend fun softDeleteBabyLog(log: BabyLogEntity) {
+        val nowIso = Instant.now().toString()
+        val deleted = log.copy(
+            deletedAt = nowIso,
+            updatedAt = nowIso,
+        )
+        babyLogDao.upsert(deleted)
+        val c = client
+        if (c != null && currentUserId() != null) {
+            runCatching { c.postgrest["baby_logs"].upsert(deleted) }
+        }
+    }
+
+    suspend fun registerBabyMilestonesAndVaccines(
+        calendarId: String,
+        babyName: String,
+        birthDate: LocalDate,
+    ): Int {
+        val cleanName = babyName.trim().ifEmpty { "우리 아기" }
+        val existingEvents = dao.getActiveEventsSnapshot(limit = 500)
+        val existingKeys = existingEvents.map { "${it.title}::${it.startAt.take(10)}" }.toSet()
+
+        data class Spec(val date: LocalDate, val title: String, val rrule: String?, val color: String, val desc: String)
+        val specs = listOf(
+            Spec(birthDate.plusDays(49), "🎉 $cleanName 50일", null, "#EC4899", "생후 50일 기념일"),
+            Spec(birthDate.plusDays(99), "🎉 $cleanName 백일 (100일)", null, "#EC4899", "생후 100일 기념일"),
+            Spec(birthDate.plusDays(199), "🎉 $cleanName 200일", null, "#EC4899", "생후 200일 기념일"),
+            Spec(birthDate.plusDays(299), "🎉 $cleanName 300일", null, "#EC4899", "생후 300일 기념일"),
+            Spec(birthDate.plusMonths(12), "🎂 $cleanName 생일 (첫돌)", "FREQ=YEARLY", "#EC4899", "매년 반복 생일"),
+            Spec(birthDate.plusMonths(1), "💉 $cleanName 1개월 예방접종 (B형간염 2차)", null, "#10B981", "국가필수 예방접종"),
+            Spec(birthDate.plusMonths(2), "💉 $cleanName 2개월 예방접종 (DTaP·폴리오·폐렴구균 1차)", null, "#10B981", "국가필수 예방접종"),
+            Spec(birthDate.plusMonths(4), "💉 $cleanName 4개월 예방접종 & 영유아 검진 1차", null, "#10B981", "국가필수 예방접종 및 건강검진"),
+            Spec(birthDate.plusMonths(6), "💉 $cleanName 6개월 예방접종 (DTaP·B형간염 3차 등)", null, "#10B981", "국가필수 예방접종"),
+            Spec(birthDate.plusMonths(9), "🩺 $cleanName 영유아 건강검진 2차", null, "#10B981", "생후 9~12개월 영유아 건강검진"),
+            Spec(birthDate.plusMonths(12), "💉 $cleanName 돌(12개월) 예방접종 (MMR·수두 등)", null, "#10B981", "국가필수 예방접종"),
+        )
+
+        var added = 0
+        val nowIso = Instant.now().toString()
+        val uid = currentUserId() ?: "local"
+        for (spec in specs) {
+            val dateStr = spec.date.toString()
+            if ("${spec.title}::$dateStr" in existingKeys) continue
+            val entity = EventEntity(
+                id = UUID.randomUUID().toString(),
+                calendarId = calendarId,
+                userId = uid,
+                title = spec.title,
+                description = spec.desc,
+                startAt = "${dateStr}T00:00:00.000Z",
+                endAt = "${dateStr}T23:59:59.999Z",
+                isAllDay = true,
+                timezone = "UTC",
+                colorOverride = spec.color,
+                reminderMinutes = listOf(0, 1440),
+                rrule = spec.rrule,
+                createdBy = uid,
+                updatedBy = uid,
+                createdAt = nowIso,
+                updatedAt = nowIso,
+            )
+            upsertLocalAndPush(entity)
+            added++
+        }
+        return added
     }
 
     suspend fun acceptCalendarInvitation(token: String): Result<String> {

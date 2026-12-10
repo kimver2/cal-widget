@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   activeRecords,
+  buildBabyMilestonesAndVaccines,
+  buildCalendarEvent,
   buildMonthGrid,
   buildQuickMemoEvent,
   classifyAttachmentUrl,
@@ -13,6 +15,8 @@ import {
   resolveEventColor,
   shouldApplyRemoteRecord,
   toLocalDateKey,
+  type BabyLog,
+  type BabyProfile,
   type Calendar,
   type CalendarDayHighlight,
   type CalendarEvent,
@@ -27,6 +31,8 @@ import {
   ensureDefaultPersonalCalendar,
   ensureUserDefaultCalendars,
   fetchAttachmentsDelta,
+  fetchBabyLogsDelta,
+  fetchBabyProfilesDelta,
   fetchCalendarMembersDelta,
   fetchCalendarsDelta,
   fetchDayHighlightsDelta,
@@ -43,6 +49,8 @@ import {
   supabase,
   updateCalendarMemberDisplay,
   uploadEventPhotoAttachment,
+  upsertBabyLog,
+  upsertBabyProfile,
   upsertCalendar,
   upsertDayHighlight,
   upsertEvent,
@@ -58,6 +66,7 @@ import {
   setWidgetOpacity,
 } from './lib/tauriBridge.ts';
 import { useLocalReminders } from './hooks/useLocalReminders.ts';
+import { BabyCareModal } from './components/BabyCareModal.tsx';
 import { CalendarBar } from './components/CalendarBar.tsx';
 import { DayHighlightPopover } from './components/DayHighlightPopover.tsx';
 import {
@@ -240,6 +249,13 @@ export function App() {
 
   // Auth modal state
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showBabyCareModal, setShowBabyCareModal] = useState(false);
+  const [babyProfiles, setBabyProfiles] = useState<BabyProfile[]>(() =>
+    loadCached<BabyProfile[]>('calwidget.babyProfiles.v1', [])
+  );
+  const [babyLogs, setBabyLogs] = useState<BabyLog[]>(() =>
+    loadCached<BabyLog[]>('calwidget.babyLogs.v1', [])
+  );
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
@@ -329,6 +345,8 @@ export function App() {
           remoteAttachments,
           remotePrefs,
           pendingInvites,
+          remoteBabyProfiles,
+          remoteBabyLogs,
         ] = await Promise.all([
           fetchCalendarsDelta(uid),
           fetchCalendarMembersDelta(),
@@ -337,6 +355,8 @@ export function App() {
           fetchAttachmentsDelta(),
           fetchUserPreferences(uid),
           listMyPendingInvitations().catch(() => []),
+          fetchBabyProfilesDelta().catch(() => []),
+          fetchBabyLogsDelta().catch(() => []),
         ]);
 
         let mergedCals = remoteCals.length > 0 ? remoteCals : [];
@@ -386,6 +406,8 @@ export function App() {
         setMembers(remoteMembers);
         setAttachments(remoteAttachments);
         setPendingInvitations(pendingInvites);
+        setBabyProfiles(remoteBabyProfiles);
+        setBabyLogs(remoteBabyLogs);
         if (remotePrefs) {
           setPreferences(remotePrefs);
           setOpacity(remotePrefs.opacity);
@@ -408,6 +430,12 @@ export function App() {
         },
         onAttachmentChange: (remoteAttachment) => {
           setAttachments((prev) => mergeDeltaRecords(prev, [remoteAttachment]));
+        },
+        onBabyProfileChange: (remoteProfile) => {
+          setBabyProfiles((prev) => mergeDeltaRecords(prev, [remoteProfile]));
+        },
+        onBabyLogChange: (remoteLog) => {
+          setBabyLogs((prev) => mergeDeltaRecords(prev, [remoteLog]));
         },
         onMemberChange: (remoteMember) => {
           setMembers((prev) => mergeDeltaRecords(prev, [remoteMember]));
@@ -1147,6 +1175,14 @@ export function App() {
           </button>
           <button
             type="button"
+            className={showBabyCareModal ? 'active' : ''}
+            onClick={() => setShowBabyCareModal(true)}
+            title="아기 육아 일지 (수유·음식·수면·예방접종)"
+          >
+            👶 육아
+          </button>
+          <button
+            type="button"
             className={locked ? 'active' : ''}
             onClick={() => setLocked((l) => !l)}
             title="잠금 (클릭 투과)"
@@ -1502,6 +1538,56 @@ export function App() {
           onMemberUpdated={(updated) => setMembers((prev) => mergeDeltaRecords(prev, [updated]))}
           onOpenAuthModal={() => setShowAuthModal(true)}
           onClose={() => setShareTargetCalendar(null)}
+        />
+      )}
+
+      {showBabyCareModal && (
+        <BabyCareModal
+          profiles={babyProfiles}
+          logs={babyLogs}
+          userId={userId}
+          authorName={authEmail ? authEmail.split('@')[0] : '부모'}
+          onSaveProfile={async (profile) => {
+            setBabyProfiles((prev) => mergeDeltaRecords(prev, [profile]));
+            await upsertBabyProfile(profile).catch(console.error);
+          }}
+          onRegisterMilestones={async (babyName, birthDate) => {
+            const targetCal = activeRecords(calendars)[0];
+            if (!targetCal) return 0;
+            const items = buildBabyMilestonesAndVaccines(babyName, birthDate);
+            const existingKeys = new Set(
+              activeRecords(events).map((ev) => `${ev.title}::${ev.start_at.slice(0, 10)}`)
+            );
+            let added = 0;
+            const nowIso = new Date().toISOString();
+            for (const item of items) {
+              if (existingKeys.has(`${item.title}::${item.dateKey}`)) continue;
+              const created = buildCalendarEvent({
+                id: crypto.randomUUID(),
+                calendarId: targetCal.id,
+                userId: userId ?? 'local',
+                title: item.title,
+                startAt: `${item.dateKey}T00:00:00.000Z`,
+                endAt: `${item.dateKey}T23:59:59.999Z`,
+                isAllDay: true,
+                timezone: 'UTC',
+                description: item.description,
+                colorOverride: item.color,
+                reminderMinutes: [0, 1440],
+                rrule: item.rrule,
+                nowIso,
+              });
+              setEvents((prev) => mergeDeltaRecords(prev, [created]));
+              await upsertEvent(created).catch(console.error);
+              added += 1;
+            }
+            return added;
+          }}
+          onSaveLog={async (log) => {
+            setBabyLogs((prev) => mergeDeltaRecords(prev, [log]));
+            await upsertBabyLog(log).catch(console.error);
+          }}
+          onClose={() => setShowBabyCareModal(false)}
         />
       )}
 

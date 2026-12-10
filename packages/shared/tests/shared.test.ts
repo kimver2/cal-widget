@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   activeRecords,
+  buildBabyMilestonesAndVaccines,
   buildCalendarEvent,
   buildMapLinks,
   buildMonthGrid,
@@ -10,10 +11,12 @@ import {
   buildRRule,
   classifyAttachmentUrl,
   computeAttachmentExpiryIso,
+  computeBabyDaysOld,
   computeUpcomingReminders,
   expandEventOccurrences,
   expandEventsWithExceptions,
   extractInviteToken,
+  formatBabyAgeLabel,
   getKoreanHoliday,
   getLunarDate,
   isAttachmentExpired,
@@ -21,6 +24,7 @@ import {
   parseRRule,
   resolveEventColor,
   shouldApplyRemoteRecord,
+  summarizeBabyLogsForDate,
   type Calendar,
   type CalendarMember,
 } from '../src/index.ts';
@@ -431,5 +435,64 @@ describe('Attachments & invitation helpers', () => {
     assert.equal(extractInviteToken('https://cal.app/?invite=abc123def'), 'abc123def');
     assert.equal(extractInviteToken('  rawtoken999  '), 'rawtoken999');
     assert.equal(extractInviteToken('   '), null);
+  });
+});
+
+describe('Baby care helpers', () => {
+  it('computes baby D+days, age labels, milestones, and daily log summaries', () => {
+    assert.equal(computeBabyDaysOld('2026-11-01', '2026-11-01'), 1);
+    assert.equal(computeBabyDaysOld('2026-11-01', '2026-12-10'), 40);
+    assert.equal(
+      formatBabyAgeLabel('별이', '2026-09-02', '2026-12-10'),
+      '👶 별이 100일 🎉'
+    );
+
+    const milestones = buildBabyMilestonesAndVaccines('별이', '2026-12-01');
+    assert.ok(milestones.some((m) => m.title.includes('백일') && m.dateKey === '2027-03-10'));
+    assert.ok(milestones.some((m) => m.title.includes('첫돌') && m.rrule === 'FREQ=YEARLY'));
+    assert.ok(milestones.some((m) => m.title.includes('예방접종')));
+
+    const summary = summarizeBabyLogsForDate(
+      [
+        {
+          id: 'l1',
+          baby_id: null,
+          category: 'feed',
+          started_at: '2026-12-10T02:00:00.000Z',
+          ended_at: null,
+          amount_ml: 140,
+          temperature: null,
+          food_text: null,
+          diaper_kind: null,
+          memo: '',
+          recorded_by: 'u1',
+          recorded_by_name: '엄마',
+          created_at: '2026-12-10T02:00:00.000Z',
+          updated_at: '2026-12-10T02:00:00.000Z',
+          deleted_at: null,
+        },
+        {
+          id: 'l2',
+          baby_id: null,
+          category: 'food',
+          started_at: '2026-12-10T03:00:00.000Z',
+          ended_at: null,
+          amount_ml: null,
+          temperature: null,
+          food_text: '소고기 미음',
+          diaper_kind: null,
+          memo: '',
+          recorded_by: 'u2',
+          recorded_by_name: '아빠',
+          created_at: '2026-12-10T03:00:00.000Z',
+          updated_at: '2026-12-10T03:00:00.000Z',
+          deleted_at: null,
+        },
+      ],
+      '2026-12-10'
+    );
+    assert.equal(summary.totalFeedMl, 140);
+    assert.equal(summary.feedCount, 1);
+    assert.deepEqual(summary.foodItems, ['소고기 미음']);
   });
 });

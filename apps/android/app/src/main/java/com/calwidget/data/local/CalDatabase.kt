@@ -7,8 +7,14 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 
 @Database(
-    entities = [CalendarEntity::class, EventEntity::class, DayHighlightEntity::class],
-    version = 4,
+    entities = [
+        CalendarEntity::class,
+        EventEntity::class,
+        DayHighlightEntity::class,
+        BabyProfileEntity::class,
+        BabyLogEntity::class,
+    ],
+    version = 5,
     exportSchema = false
 )
 @TypeConverters(CalTypeConverters::class)
@@ -16,6 +22,8 @@ abstract class CalDatabase : RoomDatabase() {
     abstract fun calendarDao(): CalendarDao
     abstract fun eventDao(): EventDao
     abstract fun dayHighlightDao(): DayHighlightDao
+    abstract fun babyProfileDao(): BabyProfileDao
+    abstract fun babyLogDao(): BabyLogDao
 
     companion object {
         @Volatile

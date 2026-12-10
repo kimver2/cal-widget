@@ -35,6 +35,7 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
+import com.calwidget.data.local.BabyLogEntity
 import com.calwidget.data.local.CalDatabase
 import com.calwidget.data.local.CalendarEntity
 import com.calwidget.data.local.DayHighlightEntity
@@ -46,6 +47,7 @@ import com.calwidget.ui.buildMonthGrid
 import com.calwidget.ui.expandEventsForRange
 import com.calwidget.ui.getKoreanHoliday
 import com.calwidget.ui.parseColorHex
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -91,6 +93,8 @@ class CalGlanceWidget : GlanceAppWidget() {
         } else {
             expandEventsForRange(visibleEvents, flatCells.first().date, flatCells.last().date)
         }
+        val babyLogs = runCatching { db.babyLogDao().getActiveLogsSnapshot(limit = 20) }.getOrDefault(emptyList())
+        val babyStatusBanner = buildWidgetBabyBanner(babyLogs)
 
         provideContent {
             CalWidgetContent(
@@ -101,6 +105,7 @@ class CalGlanceWidget : GlanceAppWidget() {
                 highlightByDate = highlightByDate,
                 calendarMap = calendarMap,
                 events = visibleEvents,
+                babyStatusBanner = babyStatusBanner,
             )
         }
     }
@@ -115,6 +120,7 @@ private fun CalWidgetContent(
     highlightByDate: Map<String, DayHighlightEntity>,
     calendarMap: Map<String, CalendarEntity>,
     events: List<EventEntity>,
+    babyStatusBanner: String?,
 ) {
     val context = LocalContext.current
     val size = LocalSize.current
@@ -179,6 +185,22 @@ private fun CalWidgetContent(
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold
                 )
+            )
+        }
+
+        if (!babyStatusBanner.isNullOrBlank()) {
+            Text(
+                text = babyStatusBanner,
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .clickable(actionStartActivity(buildOpenDateIntent(context, today.toString()))),
+                style = TextStyle(
+                    color = ColorProvider(Color(0xFF93C5FD)),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                maxLines = 1
             )
         }
 
@@ -424,6 +446,38 @@ private fun CompactEventList(events: List<EventEntity>, maxEvents: Int) {
                 )
             }
         }
+    }
+}
+
+private fun buildWidgetBabyBanner(logs: List<BabyLogEntity>): String? {
+    val activeSleep = logs.firstOrNull { it.deletedAt == null && it.category == "sleep" && it.endedAt == null }
+    val latestFeed = logs.firstOrNull { it.deletedAt == null && (it.category == "feed" || it.category == "food") }
+    val parts = mutableListOf<String>()
+    if (latestFeed != null) {
+        val elapsed = formatShortElapsed(latestFeed.startedAt)
+        val detail = if (latestFeed.category == "feed") {
+            latestFeed.amountMl?.let { " ${it}ml" } ?: ""
+        } else {
+            latestFeed.foodText?.let { " $it" } ?: ""
+        }
+        parts.add("🍼 $elapsed$detail")
+    }
+    if (activeSleep != null) {
+        parts.add("😴 수면 중 ${formatShortElapsed(activeSleep.startedAt)}")
+    }
+    return if (parts.isEmpty()) null else parts.joinToString(" · ")
+}
+
+private fun formatShortElapsed(iso: String): String {
+    val mins = runCatching {
+        Duration.between(Instant.parse(iso), Instant.now()).toMinutes().coerceAtLeast(0)
+    }.getOrDefault(0L)
+    val h = mins / 60
+    val m = mins % 60
+    return when {
+        h > 0 -> "${h}시간 ${m}분"
+        m > 0 -> "${m}분"
+        else -> "방금"
     }
 }
 

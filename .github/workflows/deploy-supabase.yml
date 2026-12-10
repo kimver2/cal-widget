@@ -109,6 +109,24 @@ jobs:
             exit 1
           fi
 
+      - name: Apply 0007 baby care migration
+        if: steps.check.outputs.ready == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          PAYLOAD=$(python3 -c 'import json; print(json.dumps({"query": open("supabase/migrations/0007_baby_care_and_profiles.sql").read()}))')
+          SQL_STATUS=$(curl -s -o /tmp/sql_0007.json -w "%{http_code}" -X POST \
+            "https://api.supabase.com/v1/projects/${SUPABASE_PROJECT_REF}/database/query" \
+            -H "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "$PAYLOAD")
+          echo "Apply 0007 migration HTTP: $SQL_STATUS"
+          if [ "$SQL_STATUS" -lt 200 ] || [ "$SQL_STATUS" -ge 300 ]; then
+            cat /tmp/sql_0007.json
+            exit 1
+          fi
+
       - name: Deploy Edge Functions
         if: steps.check.outputs.ready == 'true'
         env:

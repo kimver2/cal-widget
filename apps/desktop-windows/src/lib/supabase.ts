@@ -3,6 +3,8 @@ import {
   buildPhotoStoragePath,
   classifyAttachmentUrl,
   computeAttachmentExpiryIso,
+  type BabyLog,
+  type BabyProfile,
   type Calendar,
   type CalendarDayHighlight,
   type CalendarEvent,
@@ -529,6 +531,8 @@ export function subscribeRealtimeSync(
     onMemberChange?: (record: CalendarMember) => void;
     onDayHighlightChange?: (record: CalendarDayHighlight) => void;
     onAttachmentChange?: (record: EventAttachment) => void;
+    onBabyProfileChange?: (record: BabyProfile) => void;
+    onBabyLogChange?: (record: BabyLog) => void;
   }
 ): RealtimeChannel | null {
   if (!supabase) return null;
@@ -590,5 +594,70 @@ export function subscribeRealtimeSync(
     );
   }
 
+  if (callbacks.onBabyProfileChange) {
+    const cb = callbacks.onBabyProfileChange;
+    channel = channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'baby_profiles' },
+      (payload) => {
+        if (payload.new) cb(payload.new as BabyProfile);
+      }
+    );
+  }
+
+  if (callbacks.onBabyLogChange) {
+    const cb = callbacks.onBabyLogChange;
+    channel = channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'baby_logs' },
+      (payload) => {
+        if (payload.new) cb(payload.new as BabyLog);
+      }
+    );
+  }
+
   return channel.subscribe();
+}
+
+export async function fetchBabyProfilesDelta(): Promise<BabyProfile[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('baby_profiles')
+    .select('*')
+    .order('created_at', { ascending: true });
+  if (error) throw error;
+  return (data ?? []) as BabyProfile[];
+}
+
+export async function upsertBabyProfile(profile: BabyProfile): Promise<BabyProfile> {
+  if (!supabase) return profile;
+  const { data, error } = await supabase
+    .from('baby_profiles')
+    .upsert(profile, { onConflict: 'id' })
+    .select()
+    .single();
+  if (error) throw error;
+  return data as BabyProfile;
+}
+
+export async function fetchBabyLogsDelta(sinceIso?: string): Promise<BabyLog[]> {
+  if (!supabase) return [];
+  let query = supabase.from('baby_logs').select('*');
+  if (sinceIso) {
+    query = query.gt('updated_at', sinceIso);
+  }
+  const { data, error } = await query.order('started_at', { ascending: false }).limit(200);
+  if (error) throw error;
+  return (data ?? []) as BabyLog[];
+}
+
+export async function upsertBabyLog(log: BabyLog): Promise<BabyLog> {
+  if (!supabase) return log;
+  const { data, error } = await supabase
+    .from('baby_logs')
+    .upsert(log, { onConflict: 'id' })
+    .select()
+    .single();
+  if (error) throw error;
+  return data as BabyLog;
 }
