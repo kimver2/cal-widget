@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   activeRecords,
+  canDeleteCalendar,
   type Calendar,
   type CalendarKind,
   type CalendarMember,
@@ -47,6 +48,9 @@ export function CalendarBar({
   const [name, setName] = useState('');
   const [color, setColor] = useState('#4F8EF7');
   const [kind, setKind] = useState<CalendarKind>('personal');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const getRole = (cal: Calendar) => {
     if (!userId) return 'owner' as const;
@@ -69,6 +73,9 @@ export function CalendarBar({
     setName('');
     setColor('#4F8EF7');
     setKind('personal');
+    setConfirmDelete(false);
+    setIsDeleting(false);
+    setDeleteError(null);
     setIsCreating(true);
   };
 
@@ -78,11 +85,39 @@ export function CalendarBar({
     setName(cal.name);
     setColor(cal.color);
     setKind(cal.kind);
+    setConfirmDelete(false);
+    setIsDeleting(false);
+    setDeleteError(null);
   };
 
   const closeModal = () => {
     setIsCreating(false);
     setEditingCalendar(null);
+    setConfirmDelete(false);
+    setIsDeleting(false);
+    setDeleteError(null);
+  };
+
+  const deleteCheck = editingCalendar
+    ? canDeleteCalendar({
+        calendar: editingCalendar,
+        activeCalendars,
+        userId,
+        role: getRole(editingCalendar),
+      })
+    : { allowed: false };
+
+  const handleConfirmDelete = async () => {
+    if (!editingCalendar || !deleteCheck.allowed || isDeleting) return;
+    setIsDeleting(true);
+    setDeleteError(null);
+    try {
+      await onDeleteCalendar(editingCalendar);
+      closeModal();
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : '캘린더 삭제에 실패했습니다.');
+      setIsDeleting(false);
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -221,15 +256,61 @@ export function CalendarBar({
                 </div>
               </div>
 
-              <div className="modal-footer">
-                <div className="modal-footer-left">
-                  {editingCalendar && activeCalendars.length > 1 && (
+              {editingCalendar && confirmDelete && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid rgba(239, 68, 68, 0.45)',
+                    background: 'rgba(239, 68, 68, 0.12)',
+                    fontSize: '12px',
+                    lineHeight: 1.5,
+                  }}
+                >
+                  <div>
+                    &apos;{editingCalendar.name}&apos; 캘린더를 삭제하시겠습니까? 이 캘린더의 일정도 달력과 알림에서 숨겨집니다.
+                  </div>
+                  {deleteError && (
+                    <div style={{ color: '#fca5a5', marginTop: '4px' }}>{deleteError}</div>
+                  )}
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px', marginTop: '8px' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmDelete(false);
+                        setDeleteError(null);
+                      }}
+                      disabled={isDeleting}
+                    >
+                      취소
+                    </button>
                     <button
                       type="button"
                       className="danger-btn"
+                      onClick={() => void handleConfirmDelete()}
+                      disabled={isDeleting}
+                    >
+                      {isDeleting ? '삭제 중...' : '삭제 확인'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {editingCalendar && !deleteCheck.allowed && deleteCheck.reason && (
+                <div style={{ fontSize: '11px', opacity: 0.75 }}>{deleteCheck.reason}</div>
+              )}
+
+              <div className="modal-footer">
+                <div className="modal-footer-left">
+                  {editingCalendar && !confirmDelete && (
+                    <button
+                      type="button"
+                      className="danger-btn"
+                      disabled={!deleteCheck.allowed || isDeleting}
+                      title={deleteCheck.reason ?? '캘린더 삭제'}
                       onClick={() => {
-                        void onDeleteCalendar(editingCalendar);
-                        closeModal();
+                        setDeleteError(null);
+                        setConfirmDelete(true);
                       }}
                     >
                       삭제
@@ -237,10 +318,10 @@ export function CalendarBar({
                   )}
                 </div>
                 <div className="modal-footer-right">
-                  <button type="button" onClick={closeModal}>
+                  <button type="button" onClick={closeModal} disabled={isDeleting}>
                     취소
                   </button>
-                  <button type="submit" className="primary-btn">
+                  <button type="submit" className="primary-btn" disabled={isDeleting}>
                     저장
                   </button>
                 </div>

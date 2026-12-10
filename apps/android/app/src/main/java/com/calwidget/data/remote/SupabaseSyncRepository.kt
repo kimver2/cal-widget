@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.calwidget.BuildConfig
+import com.calwidget.reminder.EventReminderScheduler
 import com.calwidget.data.local.BabyLogEntity
 import com.calwidget.data.local.BabyProfileEntity
 import com.calwidget.data.local.CalDatabase
@@ -477,6 +478,79 @@ class SupabaseSyncRepository(context: Context) {
         runCatching {
             c.postgrest["calendars"].upsert(updated)
         }
+    }
+
+    fun canDeleteCalendar(
+        calendar: CalendarEntity,
+        activeCalendars: List<CalendarEntity>,
+    ): Pair<Boolean, String?> {
+        val uid = currentUserId()
+        val isOwner = uid == null || calendar.userId == "local" || calendar.userId == uid
+        if (!isOwner) {
+            return false to "캘린더 소유자만 삭제할 수 있습니다."
+        }
+        if (activeCalendars.size <= 1) {
+            return false to "최소 1개의 캘린더는 유지해야 합니다."
+        }
+        if (calendar.isDefault) {
+            return false to "기본 캘린더는 삭제할 수 없습니다."
+        }
+        val ownerId = uid ?: calendar.userId
+        if (calendar.kind == "personal" && calendar.name == "내 일정") {
+            val hasOtherPersonal = activeCalendars.any {
+                it.id != calendar.id && it.userId == ownerId && it.kind == "personal"
+            }
+            if (!hasOtherPersonal) {
+                return false to "기본 개인 캘린더는 삭제할 수 없습니다."
+            }
+        }
+        if (calendar.kind == "shared" && calendar.name == "공유 캘린더") {
+            val hasOtherShared = activeCalendars.any {
+                it.id != calendar.id && it.userId == ownerId && it.kind == "shared"
+            }
+            if (!hasOtherShared) {
+                return false to "기본 공유 캘린더는 삭제할 수 없습니다."
+            }
+        }
+        return true to null
+    }
+
+    suspend fun softDeleteCalendar(calendar: CalendarEntity): Result<CalendarEntity> {
+        val activeCalendars = calendarDao.getActiveCalendarsSnapshot()
+        val (allowed, reason) = canDeleteCalendar(calendar, activeCalendars)
+        if (!allowed) {
+            return Result.failure(IllegalStateException(reason ?: "이 캘린더는 삭제할 수 없습니다."))
+        }
+
+        val nowIso = Instant.now().toString()
+        val deleted = calendar.copy(
+            deletedAt = nowIso,
+            updatedAt = nowIso,
+        )
+
+        val c = client
+        val uid = currentUserId()
+        if (c != null && uid != null && calendar.userId != "local") {
+            val remoteResult = runCatching {
+                c.auth.awaitInitialization()
+                c.postgrest["calendars"].update({
+                    set("deleted_at", nowIso)
+                    set("updated_at", nowIso)
+                }) {
+                    filter { eq("id", calendar.id) }
+                }
+            }
+            if (remoteResult.isFailure) {
+                return Result.failure(
+                    remoteResult.exceptionOrNull()
+                        ?: IllegalStateException("캘린더 삭제 동기화에 실패했습니다.")
+                )
+            }
+        }
+
+        calendarDao.upsert(deleted)
+        runCatching { EventReminderScheduler.rescheduleAll(appContext) }
+        return Result.success(deleted)
     }
 
     suspend fun upsertDayHighlight(calendarId: String, dateKey: String, bgColor: String) {

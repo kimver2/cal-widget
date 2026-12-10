@@ -99,8 +99,15 @@ object EventReminderScheduler {
             }
         }
 
-        // 2. 활성 미완료 일정 로드 후 향후 14일 알림 트리거 수집
-        val events = CalDatabase.getInstance(appContext).eventDao().getActiveIncompleteEvents()
+        // 2. 활성 캘린더 및 미완료 일정 로드 후 향후 14일 알림 트리거 수집
+        val db = CalDatabase.getInstance(appContext)
+        val activeCalendarIds = db.calendarDao().getActiveCalendarsSnapshot().map { it.id }.toSet()
+        val rawEvents = db.eventDao().getActiveIncompleteEvents()
+        val events = if (activeCalendarIds.isEmpty()) {
+            rawEvents
+        } else {
+            rawEvents.filter { it.calendarId in activeCalendarIds }
+        }
         val nowMs = System.currentTimeMillis()
         val windowStartMs = nowMs - LOOKBACK_MS
         val windowEndMs = nowMs + LOOKAHEAD_DAYS * 86_400_000L

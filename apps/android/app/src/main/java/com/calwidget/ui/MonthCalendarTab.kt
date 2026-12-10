@@ -33,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -88,10 +89,12 @@ fun MonthCalendarTab(
     events: List<EventEntity>,
     highlights: List<DayHighlightEntity>,
     babyProfile: BabyProfileEntity? = null,
+    currentUserId: String? = null,
     onChangeMonth: (YearMonth) -> Unit,
     onSelectDate: (LocalDate) -> Unit,
     onToggleCalendarVisibility: (CalendarEntity) -> Unit,
     onCreateCalendar: (name: String, color: String, kind: String) -> Unit,
+    onDeleteCalendar: (CalendarEntity) -> Unit = {},
     onToggleEventComplete: (EventEntity, Boolean) -> Unit,
     onOpenCreateEvent: (LocalDate) -> Unit,
     onOpenCreateAnniversary: (LocalDate) -> Unit,
@@ -103,6 +106,7 @@ fun MonthCalendarTab(
     val context = LocalContext.current
     var showHighlightDialog by remember { mutableStateOf(false) }
     var showCreateCalendarDialog by remember { mutableStateOf(false) }
+    var showManageCalendarsDialog by remember { mutableStateOf(false) }
 
     val cells = remember(currentMonth, firstDayOfWeek) {
         buildMonthGrid(currentMonth, firstDayOfWeek)
@@ -197,6 +201,11 @@ fun MonthCalendarTab(
             }
             TextButton(onClick = { showCreateCalendarDialog = true }) {
                 Text("+ 캘린더", fontSize = 12.sp)
+            }
+            if (calendars.isNotEmpty()) {
+                TextButton(onClick = { showManageCalendarsDialog = true }) {
+                    Text("관리", fontSize = 12.sp)
+                }
             }
         }
 
@@ -527,6 +536,152 @@ fun MonthCalendarTab(
                 onCreateCalendar(name, color, kind)
             },
             onDismiss = { showCreateCalendarDialog = false }
+        )
+    }
+
+    if (showManageCalendarsDialog) {
+        ManageCalendarsDialog(
+            calendars = calendars,
+            currentUserId = currentUserId,
+            onToggleVisibility = onToggleCalendarVisibility,
+            onDeleteCalendar = onDeleteCalendar,
+            onDismiss = { showManageCalendarsDialog = false }
+        )
+    }
+}
+
+internal fun checkCanDeleteCalendar(
+    calendar: CalendarEntity,
+    activeCalendars: List<CalendarEntity>,
+    currentUserId: String?,
+): Pair<Boolean, String?> {
+    val isOwner = currentUserId == null || calendar.userId == "local" || calendar.userId == currentUserId
+    if (!isOwner) {
+        return false to "캘린더 소유자만 삭제할 수 있습니다."
+    }
+    if (activeCalendars.size <= 1) {
+        return false to "최소 1개의 캘린더는 유지해야 합니다."
+    }
+    if (calendar.isDefault) {
+        return false to "기본 캘린더는 삭제할 수 없습니다."
+    }
+    val ownerId = currentUserId ?: calendar.userId
+    if (calendar.kind == "personal" && calendar.name == "내 일정") {
+        val hasOtherPersonal = activeCalendars.any {
+            it.id != calendar.id && it.userId == ownerId && it.kind == "personal"
+        }
+        if (!hasOtherPersonal) {
+            return false to "기본 개인 캘린더는 삭제할 수 없습니다."
+        }
+    }
+    if (calendar.kind == "shared" && calendar.name == "공유 캘린더") {
+        val hasOtherShared = activeCalendars.any {
+            it.id != calendar.id && it.userId == ownerId && it.kind == "shared"
+        }
+        if (!hasOtherShared) {
+            return false to "기본 공유 캘린더는 삭제할 수 없습니다."
+        }
+    }
+    return true to null
+}
+
+@Composable
+private fun ManageCalendarsDialog(
+    calendars: List<CalendarEntity>,
+    currentUserId: String?,
+    onToggleVisibility: (CalendarEntity) -> Unit,
+    onDeleteCalendar: (CalendarEntity) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var pendingDelete by remember { mutableStateOf<CalendarEntity?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("캘린더 관리") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                calendars.forEach { cal ->
+                    val (canDelete, deleteReason) = checkCanDeleteCalendar(cal, calendars, currentUserId)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(parseColorHex(cal.color))
+                            )
+                            Text(
+                                text = cal.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (cal.isDefault || (deleteReason?.contains("기본") == true)) {
+                                Text(
+                                    text = "기본",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (canDelete) {
+                                TextButton(onClick = { pendingDelete = cal }) {
+                                    Text(
+                                        text = "삭제",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = cal.isVisible,
+                                onCheckedChange = { onToggleVisibility(cal) }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("닫기") }
+        }
+    )
+
+    val deleteTarget = pendingDelete
+    if (deleteTarget != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("캘린더 삭제") },
+            text = {
+                Text("'${deleteTarget.name}' 캘린더를 삭제하시겠습니까?\n이 캘린더에 포함된 일정도 달력과 알림에서 숨겨집니다.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteCalendar(deleteTarget)
+                        pendingDelete = null
+                    }
+                ) {
+                    Text("삭제", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) {
+                    Text("취소")
+                }
+            }
         )
     }
 }

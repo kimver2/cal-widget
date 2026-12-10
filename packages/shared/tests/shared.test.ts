@@ -9,6 +9,7 @@ import {
   buildPhotoStoragePath,
   buildQuickMemoEvent,
   buildRRule,
+  canDeleteCalendar,
   classifyAttachmentUrl,
   computeAttachmentExpiryIso,
   computeBabyDaysOld,
@@ -494,5 +495,75 @@ describe('Baby care helpers', () => {
     assert.equal(summary.totalFeedMl, 140);
     assert.equal(summary.feedCount, 1);
     assert.deepEqual(summary.foodItems, ['소고기 미음']);
+  });
+});
+
+describe('Calendar soft delete validation & tombstone merge', () => {
+  const makeCal = (overrides: Partial<Calendar>): Calendar => ({
+    id: 'cal-1',
+    user_id: 'user-1',
+    name: '내 일정',
+    color: '#4F8EF7',
+    kind: 'personal',
+    is_default: false,
+    is_visible: true,
+    sort_order: 0,
+    created_at: '2026-12-10T00:00:00.000Z',
+    updated_at: '2026-12-10T00:00:00.000Z',
+    deleted_at: null,
+    ...overrides,
+  });
+
+  it('rejects non-owners, last calendar, default calendar, and sole default personal/shared calendars', () => {
+    const personal = makeCal({ id: 'c1', name: '내 일정', kind: 'personal', is_default: true });
+    const sharedDefault = makeCal({ id: 'c2', name: '공유 캘린더', kind: 'shared', is_default: false });
+    const customFamily = makeCal({ id: 'c3', name: '육아', kind: 'family', is_default: false });
+    const customShared = makeCal({ id: 'c4', name: '공유 캘린더', kind: 'shared', is_default: false });
+    const active = [personal, sharedDefault, customFamily];
+
+    assert.equal(
+      canDeleteCalendar({ calendar: customFamily, activeCalendars: active, userId: 'user-1', role: 'editor' }).allowed,
+      false
+    );
+    assert.equal(
+      canDeleteCalendar({ calendar: customFamily, activeCalendars: active, userId: 'user-1', role: 'viewer' }).allowed,
+      false
+    );
+    assert.equal(
+      canDeleteCalendar({ calendar: customFamily, activeCalendars: [customFamily], userId: 'user-1', role: 'owner' }).allowed,
+      false
+    );
+    assert.equal(
+      canDeleteCalendar({ calendar: personal, activeCalendars: active, userId: 'user-1', role: 'owner' }).allowed,
+      false
+    );
+    assert.equal(
+      canDeleteCalendar({ calendar: sharedDefault, activeCalendars: active, userId: 'user-1', role: 'owner' }).allowed,
+      false
+    );
+    assert.equal(
+      canDeleteCalendar({ calendar: customFamily, activeCalendars: active, userId: 'user-1', role: 'owner' }).allowed,
+      true
+    );
+    assert.equal(
+      canDeleteCalendar({
+        calendar: customShared,
+        activeCalendars: [...active, customShared],
+        userId: 'user-1',
+        role: 'owner',
+      }).allowed,
+      true
+    );
+  });
+
+  it('merges soft-deleted calendar tombstones via LWW and excludes them from activeRecords', () => {
+    const c1 = makeCal({ id: 'c1', name: '내 일정', is_default: true });
+    const c2 = makeCal({ id: 'c2', name: '육아', kind: 'family', updated_at: '2026-12-10T01:00:00.000Z' });
+    const c2Deleted = { ...c2, deleted_at: '2026-12-10T02:00:00.000Z', updated_at: '2026-12-10T02:00:00.000Z' };
+
+    const merged = mergeDeltaRecords([c1, c2], [c2Deleted]);
+    assert.equal(merged.length, 2);
+    const active = activeRecords(merged);
+    assert.deepEqual(active.map((c) => c.id), ['c1']);
   });
 });

@@ -105,6 +105,25 @@ export async function upsertCalendar(calendar: Calendar): Promise<Calendar> {
   return data as Calendar;
 }
 
+export async function softDeleteCalendar(calendar: Calendar): Promise<Calendar> {
+  const nowIso = new Date().toISOString();
+  if (!supabase) {
+    return {
+      ...calendar,
+      deleted_at: nowIso,
+      updated_at: nowIso,
+    };
+  }
+  const { data, error } = await supabase
+    .from('calendars')
+    .update({ deleted_at: nowIso, updated_at: nowIso })
+    .eq('id', calendar.id)
+    .select()
+    .single();
+  if (error) throw error;
+  return data as Calendar;
+}
+
 export async function ensureDefaultPersonalCalendar(userId: string): Promise<Calendar | null> {
   if (!supabase) return null;
   const { data: existing, error: fetchErr } = await supabase

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -25,6 +26,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +52,7 @@ fun SettingsAccountTab(
     isAuthBusy: Boolean,
     authErrorMessage: String?,
     calendars: List<CalendarEntity>,
+    currentUserId: String? = null,
     themeMode: String,
     firstDayOfWeek: Int,
     showHolidays: Boolean,
@@ -60,6 +63,7 @@ fun SettingsAccountTab(
     onSyncNow: () -> Unit,
     onSignOut: () -> Unit,
     onToggleCalendarVisibility: (CalendarEntity) -> Unit,
+    onDeleteCalendar: (CalendarEntity) -> Unit = {},
     onChangeThemeMode: (String) -> Unit,
     onChangeFirstDayOfWeek: (Int) -> Unit,
     onChangeShowHolidays: (Boolean) -> Unit,
@@ -77,6 +81,7 @@ fun SettingsAccountTab(
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var inviteInput by remember { mutableStateOf("") }
+    var pendingDeleteCalendar by remember { mutableStateOf<CalendarEntity?>(null) }
 
     Column(
         modifier = Modifier
@@ -192,7 +197,7 @@ fun SettingsAccountTab(
             }
         }
 
-        // 2. 캘린더 표시 관리
+        // 2. 캘린더 표시 및 삭제 관리
         if (calendars.isNotEmpty()) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -206,8 +211,9 @@ fun SettingsAccountTab(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("내 캘린더 표시", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("내 캘린더 관리", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     calendars.forEach { cal ->
+                        val (canDelete, deleteReason) = checkCanDeleteCalendar(cal, calendars, currentUserId)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -225,15 +231,62 @@ fun SettingsAccountTab(
                                         .background(parseColorHex(cal.color))
                                 )
                                 Text(cal.name, style = MaterialTheme.typography.bodyMedium)
+                                if (cal.isDefault || (deleteReason?.contains("기본") == true)) {
+                                    Text(
+                                        text = "기본",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
-                            Switch(
-                                checked = cal.isVisible,
-                                onCheckedChange = { onToggleCalendarVisibility(cal) }
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (canDelete) {
+                                    TextButton(onClick = { pendingDeleteCalendar = cal }) {
+                                        Text(
+                                            text = "삭제",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = cal.isVisible,
+                                    onCheckedChange = { onToggleCalendarVisibility(cal) }
+                                )
+                            }
                         }
                     }
                 }
             }
+        }
+
+        val deleteTarget = pendingDeleteCalendar
+        if (deleteTarget != null) {
+            AlertDialog(
+                onDismissRequest = { pendingDeleteCalendar = null },
+                title = { Text("캘린더 삭제") },
+                text = {
+                    Text("'${deleteTarget.name}' 캘린더를 삭제하시겠습니까?\n이 캘린더에 포함된 일정도 달력과 알림에서 숨겨집니다.")
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            onDeleteCalendar(deleteTarget)
+                            pendingDeleteCalendar = null
+                        }
+                    ) {
+                        Text("삭제", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDeleteCalendar = null }) {
+                        Text("취소")
+                    }
+                }
+            )
         }
 
         // 4. 표시 설정

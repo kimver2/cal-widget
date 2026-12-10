@@ -598,6 +598,7 @@ private fun CalCompanionScreen(
                     events = events,
                     highlights = highlights,
                     babyProfile = activeBabyProfile,
+                    currentUserId = repo.currentUserId(),
                     onChangeMonth = { currentMonth = it },
                     onSelectDate = { date ->
                         selectedDate = date
@@ -611,11 +612,35 @@ private fun CalCompanionScreen(
                             onWidgetRefresh()
                         }
                     },
+                    onDeleteCalendar = { cal ->
+                        scope.launch {
+                            repo.softDeleteCalendar(cal)
+                                .onSuccess {
+                                    onWidgetRefresh()
+                                    snackbarHostState.showSnackbar("'${cal.name}' 캘린더를 삭제했습니다.")
+                                }
+                                .onFailure { err ->
+                                    snackbarHostState.showSnackbar(err.message ?: "캘린더 삭제에 실패했습니다.")
+                                }
+                        }
+                    },
                     onCreateCalendar = { name, color, kind ->
                         scope.launch {
                             repo.createCalendar(name, color, kind)
                             onWidgetRefresh()
                             snackbarHostState.showSnackbar("'$name' 캘린더를 만들었습니다.")
+                        }
+                    },
+                    onDeleteCalendar = { cal ->
+                        scope.launch {
+                            repo.softDeleteCalendar(cal)
+                                .onSuccess {
+                                    onWidgetRefresh()
+                                    snackbarHostState.showSnackbar("'${cal.name}' 캘린더를 삭제했습니다.")
+                                }
+                                .onFailure { err ->
+                                    snackbarHostState.showSnackbar(err.message ?: "캘린더 삭제에 실패했습니다.")
+                                }
                         }
                     },
                     onToggleEventComplete = { ev, checked ->
@@ -782,6 +807,7 @@ private fun CalCompanionScreen(
                     isAuthBusy = isAuthBusy,
                     authErrorMessage = authErrorMessage,
                     calendars = calendars,
+                    currentUserId = repo.currentUserId(),
                     themeMode = themeMode,
                     firstDayOfWeek = firstDayOfWeek,
                     showHolidays = showHolidays,
@@ -846,6 +872,18 @@ private fun CalCompanionScreen(
                         scope.launch {
                             repo.toggleCalendarVisibility(cal)
                             onWidgetRefresh()
+                        }
+                    },
+                    onDeleteCalendar = { cal ->
+                        scope.launch {
+                            repo.softDeleteCalendar(cal)
+                                .onSuccess {
+                                    onWidgetRefresh()
+                                    snackbarHostState.showSnackbar("'${cal.name}' 캘린더를 삭제했습니다.")
+                                }
+                                .onFailure { err ->
+                                    snackbarHostState.showSnackbar(err.message ?: "캘린더 삭제에 실패했습니다.")
+                                }
                         }
                     },
                     onChangeThemeMode = onChangeThemeMode,

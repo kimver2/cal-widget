@@ -6,6 +6,7 @@ import {
   buildMapLinks,
   buildMonthGrid,
   buildQuickMemoEvent,
+  canDeleteCalendar,
   classifyAttachmentUrl,
   computeAttachmentExpiryIso,
   expandEventsWithExceptions,
@@ -47,6 +48,7 @@ import {
   signInWithGoogle,
   signOut,
   signUpWithEmail,
+  softDeleteCalendar,
   softDeleteEventAttachment,
   subscribeRealtimeSync,
   supabase,
@@ -1388,6 +1390,22 @@ export function App() {
   };
 
   const handleDeleteCalendar = async (calendar: Calendar) => {
+    const activeCals = activeRecords(calendars);
+    const memberRole = userId
+      ? members.find(
+          (m) => m.calendar_id === calendar.id && m.user_id === userId && m.deleted_at === null
+        )?.role ?? (calendar.user_id === userId ? 'owner' : 'viewer')
+      : 'owner';
+    const check = canDeleteCalendar({
+      calendar,
+      activeCalendars: activeCals,
+      userId,
+      role: memberRole,
+    });
+    if (!check.allowed) {
+      throw new Error(check.reason ?? '이 캘린더는 삭제할 수 없습니다.');
+    }
+
     const nowIso = new Date().toISOString();
     const deleted: Calendar = {
       ...calendar,
@@ -1395,12 +1413,19 @@ export function App() {
       updated_at: nowIso,
     };
     setCalendars((prev) => mergeDeltaRecords(prev, [deleted]));
+    if (shareTargetCalendar?.id === calendar.id) {
+      setShareTargetCalendar(null);
+    }
+
     if (userId) {
-      const saved = await upsertCalendar(deleted).catch((err) => {
-        console.error(err);
-        return null;
-      });
-      if (saved) setCalendars((prev) => mergeDeltaRecords(prev, [saved]));
+      try {
+        const saved = await softDeleteCalendar(calendar);
+        setCalendars((prev) => mergeDeltaRecords(prev, [saved]));
+      } catch (err) {
+        console.error('Failed to delete calendar:', err);
+        setCalendars((prev) => prev.map((c) => (c.id === calendar.id ? calendar : c)));
+        throw err;
+      }
     }
   };
 

@@ -1,4 +1,4 @@
-import type { Calendar, CalendarEvent, CalendarMember } from './types.ts';
+import type { Calendar, CalendarEvent, CalendarMember, CalendarRole } from './types.ts';
 
 export const SYNC_TABLES = [
   'calendars',
@@ -67,6 +67,54 @@ export function activeRecords<T extends { deleted_at: string | null }>(
   records: readonly T[]
 ): T[] {
   return records.filter((r) => r.deleted_at === null);
+}
+
+export interface CalendarDeleteCheck {
+  allowed: boolean;
+  reason?: string;
+}
+
+/**
+ * 캘린더 소프트 삭제 가능 여부를 검증합니다.
+ * 소유자만 삭제할 수 있으며, 마지막 캘린더 및 기본(내 일정/공유 캘린더) 캘린더는 보호됩니다.
+ */
+export function canDeleteCalendar(params: {
+  calendar: Calendar;
+  activeCalendars: readonly Calendar[];
+  userId: string | null;
+  role: CalendarRole;
+}): CalendarDeleteCheck {
+  const { calendar, activeCalendars, userId, role } = params;
+  if (role !== 'owner') {
+    return { allowed: false, reason: '캘린더 소유자만 삭제할 수 있습니다.' };
+  }
+  if (activeCalendars.length <= 1) {
+    return { allowed: false, reason: '최소 1개의 캘린더는 유지해야 합니다.' };
+  }
+  if (calendar.is_default) {
+    return { allowed: false, reason: '기본 캘린더는 삭제할 수 없습니다.' };
+  }
+
+  const ownerId = userId ?? calendar.user_id;
+  if (calendar.kind === 'personal' && calendar.name === '내 일정') {
+    const hasOtherPersonal = activeCalendars.some(
+      (c) => c.id !== calendar.id && c.user_id === ownerId && c.kind === 'personal'
+    );
+    if (!hasOtherPersonal) {
+      return { allowed: false, reason: '기본 개인 캘린더는 삭제할 수 없습니다.' };
+    }
+  }
+
+  if (calendar.kind === 'shared' && calendar.name === '공유 캘린더') {
+    const hasOtherShared = activeCalendars.some(
+      (c) => c.id !== calendar.id && c.user_id === ownerId && c.kind === 'shared'
+    );
+    if (!hasOtherShared) {
+      return { allowed: false, reason: '기본 공유 캘린더는 삭제할 수 없습니다.' };
+    }
+  }
+
+  return { allowed: true };
 }
 
 /**

@@ -66,7 +66,7 @@ class CalGlanceWidget : GlanceAppWidget() {
         val calendarMap = calendars.associateBy { it.id }
 
         val allEvents = db.eventDao().getActiveEventsSnapshot(limit = 150)
-        val visibleEvents = if (visibleIds.isEmpty()) {
+        val visibleEvents = if (calendars.isEmpty()) {
             allEvents
         } else {
             allEvents.filter { it.calendarId in visibleIds }
@@ -74,7 +74,7 @@ class CalGlanceWidget : GlanceAppWidget() {
 
         val highlights = db.dayHighlightDao().getActiveHighlightsSnapshot()
         val highlightByDate = highlights
-            .filter { it.deletedAt == null && (visibleIds.isEmpty() || it.calendarId in visibleIds) }
+            .filter { it.deletedAt == null && (calendars.isEmpty() || it.calendarId in visibleIds) }
             .associateBy { it.dateKey }
 
         val today = LocalDate.now()
