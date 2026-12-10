@@ -81,3 +81,49 @@ jobs:
         run: |
           supabase functions deploy push-sync-notify --yes --project-ref "$SUPABASE_PROJECT_REF" --no-verify-jwt
           supabase functions deploy cleanup-expired-attachments --yes --project-ref "$SUPABASE_PROJECT_REF" --no-verify-jwt
+
+      - name: Sync Auth Redirect URLs
+        if: steps.check.outputs.ready == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          API_URL="https://api.supabase.com/v1/projects/${SUPABASE_PROJECT_REF}/config/auth"
+          GET_STATUS=$(curl -s -o /tmp/auth_cfg.json -w "%{http_code}" "$API_URL" \
+            -H "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}")
+          echo "GET auth config HTTP: $GET_STATUS"
+          if [ "$GET_STATUS" -lt 200 ] || [ "$GET_STATUS" -ge 300 ]; then
+            echo "Auth config read failed (HTTP $GET_STATUS)"
+            exit 0
+          fi
+
+          PAYLOAD=$(python3 - <<'PY'
+          import json
+          with open("/tmp/auth_cfg.json") as f:
+              cfg = json.load(f)
+          raw = cfg.get("uri_allow_list") or ""
+          existing = [u.strip() for u in raw.split(",") if u.strip()]
+          required = [
+              "com.calwidget://login-callback",
+              "http://tauri.localhost",
+              "https://tauri.localhost",
+              "http://localhost:1420",
+          ]
+          merged = list(existing)
+          for u in required:
+              if u not in merged:
+                  merged.append(u)
+          print(json.dumps({"uri_allow_list": ",".join(merged)}))
+          PY
+          )
+
+          PATCH_STATUS=$(curl -s -o /tmp/auth_patch.json -w "%{http_code}" -X PATCH "$API_URL" \
+            -H "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "$PAYLOAD")
+          echo "PATCH auth config HTTP: $PATCH_STATUS"
+          if [ "$PATCH_STATUS" -ge 200 ] && [ "$PATCH_STATUS" -lt 300 ]; then
+            python3 -c 'import json; print("uri_allow_list:", json.load(open("/tmp/auth_patch.json")).get("uri_allow_list"))'
+          else
+            echo "Auth config patch failed (HTTP $PATCH_STATUS)"
+          fi
