@@ -80,7 +80,6 @@ private val COLOR_PRESETS = listOf(
 fun EventEditorDialog(
     initialEvent: EventEntity?,
     initialDate: LocalDate = LocalDate.now(),
-    isAnniversaryPreset: Boolean = false,
     calendars: List<CalendarEntity>,
     defaultCalendarId: String,
     userId: String?,
@@ -91,14 +90,13 @@ fun EventEditorDialog(
 ) {
     val context = LocalContext.current
     val isEdit = initialEvent != null
-    val startAsAnniversary = !isEdit && isAnniversaryPreset
 
     var selectedCalendarId by remember {
         mutableStateOf(initialEvent?.calendarId ?: defaultCalendarId)
     }
     var title by remember { mutableStateOf(initialEvent?.title ?: "") }
     var isAllDay by remember { mutableStateOf(initialEvent?.isAllDay ?: true) }
-    var isLunar by remember { mutableStateOf(initialEvent?.isLunar ?: false) }
+    val isLunar = initialEvent?.isLunar ?: false
     var startDate by remember {
         mutableStateOf(
             initialEvent?.let { extractLocalDate(it.startAt, it.isAllDay) } ?: initialDate
@@ -122,12 +120,8 @@ fun EventEditorDialog(
             initialEvent?.takeIf { !it.isAllDay }?.let { extractTimeText(it.endAt) } ?: "10:00"
         )
     }
-    var rrule by remember {
-        mutableStateOf(initialEvent?.rrule ?: if (startAsAnniversary) "FREQ=YEARLY" else "")
-    }
-    var colorOverride by remember {
-        mutableStateOf(initialEvent?.colorOverride ?: if (startAsAnniversary) "#EC4899" else null)
-    }
+    var rrule by remember { mutableStateOf(initialEvent?.rrule ?: "") }
+    var colorOverride by remember { mutableStateOf(initialEvent?.colorOverride) }
     var locationText by remember {
         mutableStateOf(
             listOfNotNull(initialEvent?.location, initialEvent?.locationAddress)
@@ -136,24 +130,14 @@ fun EventEditorDialog(
         )
     }
     var reminderMinutes by remember {
-        mutableStateOf(
-            initialEvent?.reminderMinutes ?: if (startAsAnniversary) listOf(0, 1440) else emptyList()
-        )
+        mutableStateOf(initialEvent?.reminderMinutes ?: emptyList())
     }
     var description by remember { mutableStateOf(initialEvent?.description ?: "") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                when {
-                    isEdit -> "일정 상세 편집"
-                    isAnniversaryPreset -> "🎂 생일·기념일 빠른 추가"
-                    else -> "새 일정 추가"
-                }
-            )
-        },
+        title = { Text(if (isEdit) "일정 상세 편집" else "새 일정 추가") },
         text = {
             Column(
                 modifier = Modifier
@@ -161,30 +145,10 @@ fun EventEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (!isEdit) {
-                    val isAnnivApplied = rrule == "FREQ=YEARLY" && isAllDay
-                    FilterChip(
-                        selected = isAnnivApplied,
-                        onClick = {
-                            if (isAnnivApplied) {
-                                rrule = ""
-                                colorOverride = null
-                                reminderMinutes = emptyList()
-                            } else {
-                                isAllDay = true
-                                rrule = "FREQ=YEARLY"
-                                colorOverride = "#EC4899"
-                                reminderMinutes = listOf(0, 1440)
-                            }
-                        },
-                        label = { Text("🎂 생일·기념일 (매년 반복 · 1일전 알림)") }
-                    )
-                }
-
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text(if (isAnniversaryPreset) "예: 우리 아기 생일, 결혼기념일" else "제목") },
+                    label = { Text("제목") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -212,10 +176,6 @@ fun EventEditorDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = isAllDay, onCheckedChange = { isAllDay = it })
                     Text("종일 일정")
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = isLunar, onCheckedChange = { isLunar = it })
-                    Text("음력 기념일/생일")
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

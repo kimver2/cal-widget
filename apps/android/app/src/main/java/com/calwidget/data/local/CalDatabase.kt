@@ -14,7 +14,7 @@ import androidx.room.TypeConverters
         BabyProfileEntity::class,
         BabyLogEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 @TypeConverters(CalTypeConverters::class)

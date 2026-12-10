@@ -357,6 +357,7 @@ class SupabaseSyncRepository(context: Context) {
             }.decodeList<BabyProfileEntity>()
         }.getOrDefault(emptyList())
         if (remoteBabyProfiles.isNotEmpty()) {
+            babyProfileDao.deleteLocalPlaceholders()
             babyProfileDao.mergeDeltaLww(remoteBabyProfiles)
         }
 
@@ -502,23 +503,45 @@ class SupabaseSyncRepository(context: Context) {
         }
     }
 
+    suspend fun ensureDefaultBabyProfile(): BabyProfileEntity {
+        val active = babyProfileDao.getActiveProfilesSnapshot()
+        if (active.isNotEmpty()) return active.first()
+
+        val nowIso = Instant.now().toString()
+        val created = BabyProfileEntity(
+            id = UUID.randomUUID().toString(),
+            name = "신유하",
+            birthDate = "2026-02-11",
+            gender = "female",
+            createdBy = currentUserId() ?: "local",
+            createdAt = nowIso,
+            updatedAt = nowIso,
+            deletedAt = null,
+        )
+        babyProfileDao.upsert(created)
+        return created
+    }
+
     suspend fun upsertBabyProfile(
         existing: BabyProfileEntity?,
         name: String,
         birthDate: String,
+        gender: String = existing?.gender ?: "female",
     ): BabyProfileEntity {
         val nowIso = Instant.now().toString()
         val uid = currentUserId()
-        val cleanName = name.trim().ifEmpty { "우리 아기" }
+        val cleanName = name.trim().ifEmpty { "신유하" }
         val entity = existing?.copy(
             name = cleanName,
             birthDate = birthDate,
+            gender = gender,
             updatedAt = nowIso,
             deletedAt = null,
         ) ?: BabyProfileEntity(
             id = UUID.randomUUID().toString(),
             name = cleanName,
             birthDate = birthDate,
+            gender = gender,
             createdBy = uid ?: "local",
             createdAt = nowIso,
             updatedAt = nowIso,

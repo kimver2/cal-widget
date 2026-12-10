@@ -221,13 +221,23 @@ private fun CalCompanionScreen(
 
     var editingEvent by remember { mutableStateOf<EventEntity?>(null) }
     var createForDate by remember { mutableStateOf<LocalDate?>(null) }
-    var createAnniversaryPreset by remember { mutableStateOf(false) }
+    var createAnniversaryForDate by remember { mutableStateOf<LocalDate?>(null) }
     var sharingEvent by remember { mutableStateOf<EventEntity?>(null) }
     var isAuthBusy by remember { mutableStateOf(false) }
     var authErrorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         repo.ensureDefaultLocalCalendar()
+        repo.ensureDefaultBabyProfile()
+    }
+
+    LaunchedEffect(activeTab, sessionStatus) {
+        if (activeTab == 1 && sessionStatus is SessionStatus.Authenticated) {
+            runCatching {
+                repo.syncDelta()
+                onWidgetRefresh()
+            }
+        }
     }
 
     LaunchedEffect(requestedDateKey, requestedOpenCreate) {
@@ -337,7 +347,6 @@ private fun CalCompanionScreen(
                 FloatingActionButton(
                     onClick = {
                         editingEvent = null
-                        createAnniversaryPreset = false
                         createForDate = selectedDate
                     }
                 ) {
@@ -397,17 +406,13 @@ private fun CalCompanionScreen(
                     },
                     onOpenCreateEvent = { date ->
                         editingEvent = null
-                        createAnniversaryPreset = false
                         createForDate = date
                     },
                     onOpenCreateAnniversary = { date ->
-                        editingEvent = null
-                        createAnniversaryPreset = true
-                        createForDate = date
+                        createAnniversaryForDate = date
                     },
                     onOpenEditEvent = { ev ->
                         createForDate = null
-                        createAnniversaryPreset = false
                         editingEvent = ev
                     },
                     onShareEvent = { ev ->
@@ -428,9 +433,9 @@ private fun CalCompanionScreen(
                 1 -> BabyCareTab(
                     babyProfile = activeBabyProfile,
                     logs = babyLogs,
-                    onSaveProfile = { name, birthDate ->
+                    onSaveProfile = { name, birthDate, gender ->
                         scope.launch {
-                            repo.upsertBabyProfile(activeBabyProfile, name, birthDate)
+                            repo.upsertBabyProfile(activeBabyProfile, name, birthDate, gender)
                             onWidgetRefresh()
                             snackbarHostState.showSnackbar("아기 프로필을 저장했습니다.")
                         }
@@ -442,6 +447,17 @@ private fun CalCompanionScreen(
                             snackbarHostState.showSnackbar(
                                 if (count > 0) "기념일·예방접종 ${count}건을 달력에 등록했습니다." else "이미 모든 기념일·예방접종이 등록되어 있습니다."
                             )
+                        }
+                    },
+                    onSyncNow = {
+                        scope.launch {
+                            runCatching {
+                                repo.syncDelta()
+                                onWidgetRefresh()
+                                snackbarHostState.showSnackbar("부부 육아 기록을 동기화했습니다.")
+                            }.onFailure {
+                                snackbarHostState.showSnackbar("동기화를 위해 설정 탭에서 로그인해 주세요.")
+                            }
                         }
                     },
                     onAddFeed = { ml, memo ->
@@ -619,13 +635,11 @@ private fun CalCompanionScreen(
         EventEditorDialog(
             initialEvent = editingEvent,
             initialDate = createForDate ?: selectedDate,
-            isAnniversaryPreset = createAnniversaryPreset,
             calendars = calendars,
             defaultCalendarId = defaultCalendarId,
             userId = repo.currentUserId(),
             onSave = { saved ->
                 createForDate = null
-                createAnniversaryPreset = false
                 editingEvent = null
                 scope.launch {
                     repo.upsertLocalAndPush(saved)
@@ -634,7 +648,6 @@ private fun CalCompanionScreen(
             },
             onDelete = { target ->
                 createForDate = null
-                createAnniversaryPreset = false
                 editingEvent = null
                 scope.launch {
                     repo.softDeleteEvent(target)
@@ -643,15 +656,32 @@ private fun CalCompanionScreen(
             },
             onShare = { target ->
                 createForDate = null
-                createAnniversaryPreset = false
                 editingEvent = null
                 sharingEvent = target
             },
             onDismiss = {
                 createForDate = null
-                createAnniversaryPreset = false
                 editingEvent = null
             }
+        )
+    }
+
+    val annivDate = createAnniversaryForDate
+    if (annivDate != null) {
+        AnniversaryQuickDialog(
+            initialDate = annivDate,
+            calendars = calendars,
+            defaultCalendarId = defaultCalendarId,
+            userId = repo.currentUserId(),
+            onSave = { saved ->
+                createAnniversaryForDate = null
+                scope.launch {
+                    repo.upsertLocalAndPush(saved)
+                    onWidgetRefresh()
+                    snackbarHostState.showSnackbar("🎂 '${saved.title}' 기념일을 등록했습니다.")
+                }
+            },
+            onDismiss = { createAnniversaryForDate = null }
         )
     }
 

@@ -53,8 +53,9 @@ import java.time.temporal.ChronoUnit
 fun BabyCareTab(
     babyProfile: BabyProfileEntity?,
     logs: List<BabyLogEntity>,
-    onSaveProfile: (name: String, birthDate: String) -> Unit,
+    onSaveProfile: (name: String, birthDate: String, gender: String) -> Unit,
     onRegisterMilestones: (name: String, birthDate: LocalDate) -> Unit,
+    onSyncNow: () -> Unit,
     onAddFeed: (amountMl: Int?, memo: String) -> Unit,
     onAddFood: (foodText: String, memo: String) -> Unit,
     onStartSleep: () -> Unit,
@@ -130,8 +131,16 @@ fun BabyCareTab(
                             if (babyProfile != null) {
                                 val birth = runCatching { LocalDate.parse(babyProfile.birthDate.take(10)) }.getOrNull()
                                 val daysOld = birth?.let { ChronoUnit.DAYS.between(it, today).toInt() + 1 }
+                                val genderEmoji = if (babyProfile.gender == "male") "👦" else "👧"
+                                val genderLabel = when (babyProfile.gender) {
+                                    "male" -> "남아"
+                                    "female" -> "여아"
+                                    else -> ""
+                                }
                                 Text(
-                                    text = "👶 ${babyProfile.name}" + (daysOld?.let { if (it >= 1) " · 생후 D+${it}일" else "" } ?: ""),
+                                    text = "$genderEmoji ${babyProfile.name}" +
+                                        (if (genderLabel.isNotEmpty()) " ($genderLabel)" else "") +
+                                        (daysOld?.let { if (it >= 1) " · 생후 D+${it}일" else "" } ?: ""),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -185,11 +194,20 @@ fun BabyCareTab(
                     modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = "⏱️ 실시간 상태 (부부 자동 공유)",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "⏱️ 실시간 상태 (부부 자동 공유)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        TextButton(onClick = onSyncNow) {
+                            Text("↻ 불러오기", fontSize = 11.sp)
+                        }
+                    }
                     val feedStatusText = latestFeed?.let { feed ->
                         val elapsed = formatElapsedSince(feed.startedAt)
                         val detail = when (feed.category) {
@@ -396,13 +414,14 @@ fun BabyCareTab(
 
     if (showProfileDialog) {
         BabyProfileDialog(
-            initialName = babyProfile?.name ?: "우리 아기",
+            initialName = babyProfile?.name ?: "신유하",
             initialBirthDate = babyProfile?.birthDate?.take(10)?.let {
                 runCatching { LocalDate.parse(it) }.getOrNull()
-            } ?: LocalDate.now(),
-            onSave = { name, dateStr ->
+            } ?: LocalDate.of(2026, 2, 11),
+            initialGender = babyProfile?.gender ?: "female",
+            onSave = { name, dateStr, gender ->
                 showProfileDialog = false
-                onSaveProfile(name, dateStr)
+                onSaveProfile(name, dateStr, gender)
             },
             onDismiss = { showProfileDialog = false }
         )
@@ -466,16 +485,18 @@ fun BabyCareTab(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun BabyProfileDialog(
     initialName: String,
     initialBirthDate: LocalDate,
-    onSave: (String, String) -> Unit,
+    initialGender: String,
+    onSave: (String, String, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var name by remember { mutableStateOf(initialName) }
     var birthDate by remember { mutableStateOf(initialBirthDate) }
+    var gender by remember { mutableStateOf(initialGender) }
     var showDatePicker by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -490,6 +511,18 @@ private fun BabyProfileDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = gender == "female",
+                        onClick = { gender = "female" },
+                        label = { Text("👧 여자아이") }
+                    )
+                    FilterChip(
+                        selected = gender == "male",
+                        onClick = { gender = "male" },
+                        label = { Text("👦 남자아이") }
+                    )
+                }
                 OutlinedButton(
                     onClick = { showDatePicker = true },
                     modifier = Modifier.fillMaxWidth()
@@ -499,7 +532,7 @@ private fun BabyProfileDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onSave(name.trim().ifEmpty { "우리 아기" }, birthDate.toString()) }) {
+            Button(onClick = { onSave(name.trim().ifEmpty { "신유하" }, birthDate.toString(), gender) }) {
                 Text("저장")
             }
         },

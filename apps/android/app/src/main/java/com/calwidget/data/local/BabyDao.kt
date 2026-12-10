@@ -39,6 +39,9 @@ interface BabyProfileDao {
     @Query("DELETE FROM baby_profiles")
     suspend fun clearAll()
 
+    @Query("DELETE FROM baby_profiles WHERE createdBy = 'local'")
+    suspend fun deleteLocalPlaceholders()
+
     private fun parseIsoMillis(iso: String): Long =
         runCatching { java.time.Instant.parse(iso).toEpochMilli() }.getOrDefault(0L)
 }

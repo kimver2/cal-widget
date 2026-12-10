@@ -577,22 +577,6 @@ export function EventDetailModal({
               disabled={isReadOnly}
               autoFocus
             />
-            {!isReadOnly && mode === 'create' && (
-              <div className="inline-input" style={{ marginTop: 4 }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsAllDay(true);
-                    setFreq('YEARLY');
-                    setInterval(1);
-                    setColorOverride('#EC4899');
-                    setReminderMinutes([0, 1440]);
-                  }}
-                >
-                  🎂 생일·기념일 빠른 설정 (매년 반복 · 1일전 알림)
-                </button>
-              </div>
-            )}
           </div>
 
           <div className="form-grid-2">

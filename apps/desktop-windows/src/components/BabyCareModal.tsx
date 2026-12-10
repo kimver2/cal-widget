@@ -50,8 +50,13 @@ export function BabyCareModal({
   const todayKey = toLocalDateKey(new Date());
   const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
 
-  const [babyNameInput, setBabyNameInput] = useState(activeProfile?.name ?? '우리 아기');
-  const [birthDateInput, setBirthDateInput] = useState(activeProfile?.birth_date ?? todayKey);
+  const [babyNameInput, setBabyNameInput] = useState(activeProfile?.name ?? '신유하');
+  const [birthDateInput, setBirthDateInput] = useState(
+    activeProfile?.birth_date ?? '2026-02-11'
+  );
+  const [genderInput, setGenderInput] = useState<'female' | 'male'>(
+    activeProfile?.gender === 'male' ? 'male' : 'female'
+  );
   const [showProfileEdit, setShowProfileEdit] = useState(!activeProfile);
 
   const [feedMl, setFeedMl] = useState('120');
@@ -106,14 +111,16 @@ export function BabyCareModal({
     const entity: BabyProfile = activeProfile
       ? {
           ...activeProfile,
-          name: babyNameInput.trim() || '우리 아기',
+          name: babyNameInput.trim() || '신유하',
           birth_date: birthDateInput,
+          gender: genderInput,
           updated_at: nowIso,
         }
       : {
           id: crypto.randomUUID(),
-          name: babyNameInput.trim() || '우리 아기',
+          name: babyNameInput.trim() || '신유하',
           birth_date: birthDateInput,
+          gender: genderInput,
           created_by: userId ?? 'local',
           created_at: nowIso,
           updated_at: nowIso,
@@ -139,7 +146,7 @@ export function BabyCareModal({
           <div className="form-section share-card">
             <div className="inline-input" style={{ justifyContent: 'space-between' }}>
               <div>
-                <strong>{ageLabel ?? '아기 프로필을 등록해 주세요'}</strong>
+                <strong>{ageLabel ?? '👧 신유하 (여아) 프로필을 저장해 주세요'}{activeProfile ? ` · ${activeProfile.gender === 'male' ? '남아' : '여아'}` : ''}</strong>
                 {activeProfile && (
                   <div className="field-hint">출생일: {activeProfile.birth_date}</div>
                 )}
@@ -157,6 +164,13 @@ export function BabyCareModal({
                   onChange={(e) => setBabyNameInput(e.target.value)}
                   placeholder="아기 이름 / 태명"
                 />
+                <select
+                  value={genderInput}
+                  onChange={(e) => setGenderInput(e.target.value as 'female' | 'male')}
+                >
+                  <option value="female">👧 여자아이</option>
+                  <option value="male">👦 남자아이</option>
+                </select>
                 <input
                   type="date"
                   value={birthDateInput}

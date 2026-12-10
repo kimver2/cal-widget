@@ -199,6 +199,7 @@ export interface BabyProfile {
   id: string;
   name: string;
   birth_date: string;
+  gender?: 'female' | 'male' | 'unknown';
   created_by: string | null;
   created_at: string;
   updated_at: string;
