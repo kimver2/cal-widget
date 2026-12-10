@@ -45,6 +45,64 @@ data class DeviceTokenPayload(
 )
 
 @Serializable
+data class CalendarMemberRemote(
+    val id: String,
+    @SerialName("calendar_id") val calendarId: String,
+    @SerialName("user_id") val userId: String,
+    val role: String = "viewer",
+    @SerialName("is_visible") val isVisible: Boolean = true,
+    @SerialName("color_override") val colorOverride: String? = null,
+    @SerialName("sort_order") val sortOrder: Int = 0,
+    @SerialName("notify_on_change") val notifyOnChange: Boolean = true,
+    @SerialName("deleted_at") val deletedAt: String? = null,
+)
+
+@Serializable
+data class ProfileRemote(
+    val id: String,
+    val email: String? = null,
+    @SerialName("display_name") val displayName: String = "",
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+)
+
+@Serializable
+data class CalendarInvitationRemote(
+    val id: String,
+    @SerialName("calendar_id") val calendarId: String,
+    @SerialName("invited_by") val invitedBy: String,
+    @SerialName("invited_email") val invitedEmail: String? = null,
+    @SerialName("invite_token") val inviteToken: String,
+    val role: String = "editor",
+    @SerialName("max_uses") val maxUses: Int = 1,
+    @SerialName("use_count") val useCount: Int = 0,
+    @SerialName("expires_at") val expiresAt: String,
+    @SerialName("revoked_at") val revokedAt: String? = null,
+    @SerialName("created_at") val createdAt: String,
+)
+
+@Serializable
+data class PendingInvitationRemote(
+    val id: String,
+    @SerialName("calendar_id") val calendarId: String,
+    @SerialName("calendar_name") val calendarName: String,
+    @SerialName("calendar_kind") val calendarKind: String = "shared",
+    @SerialName("inviter_name") val inviterName: String = "가족 멤버",
+    val role: String = "editor",
+    @SerialName("invite_token") val inviteToken: String,
+    @SerialName("expires_at") val expiresAt: String,
+)
+
+@Serializable
+private data class CreateInvitationPayload(
+    @SerialName("calendar_id") val calendarId: String,
+    @SerialName("invited_by") val invitedBy: String,
+    @SerialName("invited_email") val invitedEmail: String? = null,
+    val role: String,
+    @SerialName("max_uses") val maxUses: Int,
+    @SerialName("expires_at") val expiresAt: String,
+)
+
+@Serializable
 private data class DayHighlightUpsertPayload(
     @SerialName("calendar_id") val calendarId: String,
     @SerialName("date_key") val dateKey: String,
@@ -403,6 +461,111 @@ class SupabaseSyncRepository(context: Context) {
             syncDelta()
             result
         }
+    }
+
+    suspend fun fetchCalendarMembers(calendarId: String): List<CalendarMemberRemote> {
+        val c = client ?: return emptyList()
+        if (currentUserId() == null) return emptyList()
+        return c.postgrest["calendar_members"].select {
+            filter {
+                eq("calendar_id", calendarId)
+                exact("deleted_at", null)
+            }
+        }.decodeList()
+    }
+
+    suspend fun fetchProfilesByIds(userIds: List<String>): List<ProfileRemote> {
+        val c = client ?: return emptyList()
+        val distinctIds = userIds.distinct().filter { it.isNotBlank() }
+        if (distinctIds.isEmpty()) return emptyList()
+        return c.postgrest["profiles"].select {
+            filter {
+                isIn("id", distinctIds)
+            }
+        }.decodeList()
+    }
+
+    suspend fun fetchCalendarInvitations(calendarId: String): List<CalendarInvitationRemote> {
+        val c = client ?: return emptyList()
+        if (currentUserId() == null) return emptyList()
+        return c.postgrest["calendar_invitations"].select {
+            filter {
+                eq("calendar_id", calendarId)
+                exact("revoked_at", null)
+            }
+        }.decodeList()
+    }
+
+    suspend fun createCalendarInvitation(
+        calendarId: String,
+        role: String,
+        invitedEmail: String? = null,
+        maxUses: Int = 5,
+        expiresInDays: Int = 7,
+    ): Result<CalendarInvitationRemote> {
+        val c = client ?: return Result.failure(IllegalStateException("Supabase 환경 변수가 설정되지 않았습니다."))
+        val uid = currentUserId() ?: return Result.failure(IllegalStateException("로그인이 필요합니다."))
+        val cleanEmail = invitedEmail?.trim()?.lowercase()?.ifBlank { null }
+        val expiresAt = Instant.now().plusSeconds(expiresInDays.toLong() * 86_400L).toString()
+
+        return runCatching {
+            c.postgrest["calendar_invitations"].insert(
+                CreateInvitationPayload(
+                    calendarId = calendarId,
+                    invitedBy = uid,
+                    invitedEmail = cleanEmail,
+                    role = role,
+                    maxUses = maxUses.coerceAtLeast(1),
+                    expiresAt = expiresAt,
+                )
+            ) {
+                select()
+            }.decodeSingle<CalendarInvitationRemote>()
+        }
+    }
+
+    suspend fun revokeCalendarInvitation(invitationId: String): Result<Unit> {
+        val c = client ?: return Result.failure(IllegalStateException("Supabase 환경 변수가 설정되지 않았습니다."))
+        return runCatching {
+            c.postgrest["calendar_invitations"].update(
+                buildJsonObject { put("revoked_at", Instant.now().toString()) }
+            ) {
+                filter { eq("id", invitationId) }
+            }
+            Unit
+        }
+    }
+
+    suspend fun updateCalendarMemberRole(memberId: String, role: String): Result<Unit> {
+        val c = client ?: return Result.failure(IllegalStateException("Supabase 환경 변수가 설정되지 않았습니다."))
+        return runCatching {
+            c.postgrest["calendar_members"].update(
+                buildJsonObject { put("role", role) }
+            ) {
+                filter { eq("id", memberId) }
+            }
+            Unit
+        }
+    }
+
+    suspend fun removeCalendarMember(memberId: String): Result<Unit> {
+        val c = client ?: return Result.failure(IllegalStateException("Supabase 환경 변수가 설정되지 않았습니다."))
+        return runCatching {
+            c.postgrest["calendar_members"].update(
+                buildJsonObject { put("deleted_at", Instant.now().toString()) }
+            ) {
+                filter { eq("id", memberId) }
+            }
+            Unit
+        }
+    }
+
+    suspend fun listMyPendingInvitations(): List<PendingInvitationRemote> {
+        val c = client ?: return emptyList()
+        if (currentUserId() == null) return emptyList()
+        return runCatching {
+            c.postgrest.rpc("list_my_pending_invitations").decodeList<PendingInvitationRemote>()
+        }.getOrDefault(emptyList())
     }
 
     private fun extractInviteToken(input: String): String? {

@@ -37,7 +37,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.calwidget.data.local.CalendarEntity
+import com.calwidget.data.remote.PendingInvitationRemote
 import io.github.jan.supabase.auth.status.SessionStatus
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -48,6 +50,7 @@ fun SettingsAccountTab(
     isAuthBusy: Boolean,
     authErrorMessage: String?,
     calendars: List<CalendarEntity>,
+    pendingInvitations: List<PendingInvitationRemote>,
     themeMode: String,
     firstDayOfWeek: Int,
     showHolidays: Boolean,
@@ -58,6 +61,7 @@ fun SettingsAccountTab(
     onSyncNow: () -> Unit,
     onSignOut: () -> Unit,
     onAcceptInvitation: (String) -> Unit,
+    onOpenShareCalendar: (CalendarEntity) -> Unit,
     onToggleCalendarVisibility: (CalendarEntity) -> Unit,
     onChangeThemeMode: (String) -> Unit,
     onChangeFirstDayOfWeek: (Int) -> Unit,
@@ -182,6 +186,27 @@ fun SettingsAccountTab(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text("공유 캘린더 초대 수락", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                if (pendingInvitations.isNotEmpty()) {
+                    pendingInvitations.forEach { inv ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(inv.calendarName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "${inv.inviterName} 초대 · ${if (inv.role == "editor") "편집자" else "뷰어"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Button(onClick = { onAcceptInvitation(inv.inviteToken) }) {
+                                Text("수락", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -216,7 +241,7 @@ fun SettingsAccountTab(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("내 캘린더 표시", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("내 캘린더 표시 및 공유", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     calendars.forEach { cal ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -224,6 +249,7 @@ fun SettingsAccountTab(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
+                                modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -235,10 +261,18 @@ fun SettingsAccountTab(
                                 )
                                 Text(cal.name, style = MaterialTheme.typography.bodyMedium)
                             }
-                            Switch(
-                                checked = cal.isVisible,
-                                onCheckedChange = { onToggleCalendarVisibility(cal) }
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(onClick = { onOpenShareCalendar(cal) }) {
+                                    Text("공유", fontSize = 12.sp)
+                                }
+                                Switch(
+                                    checked = cal.isVisible,
+                                    onCheckedChange = { onToggleCalendarVisibility(cal) }
+                                )
+                            }
                         }
                     }
                 }
