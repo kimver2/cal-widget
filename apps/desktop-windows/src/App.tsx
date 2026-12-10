@@ -59,7 +59,9 @@ import {
 } from './lib/supabase.ts';
 import { compressImageFile } from './lib/imageCompression.ts';
 import {
+  checkForUpdate,
   clearAuthSession,
+  downloadAndApplyUpdate,
   getAutostartEnabled,
   loadAuthSession,
   onTrayAutostartChange,
@@ -70,6 +72,7 @@ import {
   setClickThrough,
   setDesktopPinned,
   setWidgetOpacity,
+  type UpdateCheckResult,
 } from './lib/tauriBridge.ts';
 import { useLocalReminders } from './hooks/useLocalReminders.ts';
 import { BabyCareModal } from './components/BabyCareModal.tsx';
@@ -273,6 +276,16 @@ export function App() {
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
+
+  // Auto-update state
+  const appVersion = (import.meta.env.VITE_APP_VERSION as string | undefined) || '0.1.0';
+  const [updateBanner, setUpdateBanner] = useState<{
+    message: string;
+    isError: boolean;
+    retryTarget?: UpdateCheckResult;
+  } | null>(null);
+  const [updateStatusText, setUpdateStatusText] = useState<string | null>(null);
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
 
   useEffect(() => {
     localStorage.setItem(LOCAL_EVENTS_KEY, JSON.stringify(events));
@@ -1079,6 +1092,63 @@ export function App() {
     setLoggedInEmail(null);
   };
 
+  const applyPendingUpdate = useCallback(async (info: UpdateCheckResult) => {
+    setUpdateBanner({
+      message: `새 버전 v${info.latest_version} 다운로드 및 자동 재시작 중...`,
+      isError: false,
+    });
+    setUpdateStatusText(`v${info.latest_version} 업데이트 설치 중...`);
+    try {
+      await downloadAndApplyUpdate(info.download_url, info.sha256);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '업데이트 적용에 실패했습니다.';
+      setUpdateBanner({
+        message: `업데이트 실패: ${msg}`,
+        isError: true,
+        retryTarget: info,
+      });
+      setUpdateStatusText(`업데이트 실패: ${msg}`);
+    }
+  }, []);
+
+  const runUpdateCheck = useCallback(
+    async (silentIfLatest: boolean) => {
+      setIsCheckingUpdate(true);
+      if (!silentIfLatest) {
+        setUpdateStatusText('새 버전 확인 중...');
+      }
+      try {
+        const result = await checkForUpdate();
+        if (!result) {
+          if (!silentIfLatest) {
+            setUpdateStatusText('Windows 데스크톱 앱에서만 자동 업데이트를 지원합니다.');
+          }
+          return;
+        }
+        if (result.update_available) {
+          await applyPendingUpdate(result);
+        } else if (!silentIfLatest) {
+          setUpdateStatusText(`최신 버전(v${result.current_version})을 사용 중입니다.`);
+        }
+      } catch (err) {
+        if (!silentIfLatest) {
+          const msg = err instanceof Error ? err.message : '업데이트 확인 실패';
+          setUpdateStatusText(msg);
+        }
+      } finally {
+        setIsCheckingUpdate(false);
+      }
+    },
+    [applyPendingUpdate]
+  );
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void runUpdateCheck(true);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [runUpdateCheck]);
+
   const handleToggleCalendarVisibility = async (cal: Calendar) => {
     const nowIso = new Date().toISOString();
     const member = userId
@@ -1324,9 +1394,13 @@ export function App() {
               <SettingsPopover
                 preferences={preferences}
                 autostartEnabled={autostartEnabled}
+                appVersion={appVersion}
+                updateStatusText={updateStatusText}
+                isCheckingUpdate={isCheckingUpdate}
                 notificationPermission={permission}
                 onUpdatePreferences={handleUpdatePreferences}
                 onToggleAutostart={handleToggleAutostart}
+                onCheckForUpdate={() => runUpdateCheck(false)}
                 onRequestNotificationPermission={requestPermission}
                 onClose={() => setShowSettings(false)}
               />
@@ -1360,6 +1434,27 @@ export function App() {
         onOpenShareModal={(cal) => setShareTargetCalendar(cal)}
         onOpenJoinModal={() => setShowJoinModal(true)}
       />
+
+      {updateBanner && (
+        <div className={`update-banner ${updateBanner.isError ? 'error' : ''}`}>
+          <span>{updateBanner.message}</span>
+          {updateBanner.isError && (
+            <div className="update-banner-actions">
+              {updateBanner.retryTarget && (
+                <button
+                  type="button"
+                  onClick={() => void applyPendingUpdate(updateBanner.retryTarget!)}
+                >
+                  다시 시도
+                </button>
+              )}
+              <button type="button" onClick={() => setUpdateBanner(null)}>
+                닫기
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="weekday-header">
         {orderedWeekdays.map((item) => (

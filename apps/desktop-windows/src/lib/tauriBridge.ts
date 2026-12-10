@@ -79,3 +79,30 @@ export async function clearAuthSession(): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke('clear_auth_session');
 }
+
+export interface UpdateCheckResult {
+  current_build: number;
+  current_version: string;
+  latest_build: number;
+  latest_version: string;
+  notes: string;
+  download_url: string;
+  sha256: string | null;
+  update_available: boolean;
+}
+
+export async function checkForUpdate(): Promise<UpdateCheckResult | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<UpdateCheckResult>('check_for_update');
+}
+
+export async function downloadAndApplyUpdate(
+  downloadUrl: string,
+  expectedSha256: string | null
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke('download_and_apply_update', {
+    downloadUrl,
+    expectedSha256,
+  });
+}

@@ -7,14 +7,22 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -39,15 +47,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.appwidget.updateAll
+import com.calwidget.BuildConfig
 import com.calwidget.data.local.CalDatabase
 import com.calwidget.data.local.EventEntity
 import com.calwidget.data.remote.SupabaseSyncRepository
 import com.calwidget.sync.SyncWorker
+import com.calwidget.update.AppUpdater
+import com.calwidget.update.UpdateInfo
 import com.calwidget.widget.CalGlanceWidget
 import io.github.jan.supabase.auth.status.SessionStatus
 import kotlinx.coroutines.launch
+import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -202,6 +215,7 @@ private fun CalCompanionScreen(
     onChangeShowLunar: (Boolean) -> Unit,
     onWidgetRefresh: suspend () -> Unit,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -226,9 +240,59 @@ private fun CalCompanionScreen(
     var isAuthBusy by remember { mutableStateOf(false) }
     var authErrorMessage by remember { mutableStateOf<String?>(null) }
 
+    var pendingUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+    var updateDownloadProgress by remember { mutableStateOf<Int?>(null) }
+    var downloadedApkFile by remember { mutableStateOf<File?>(null) }
+    var updateError by remember { mutableStateOf<String?>(null) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateStatusMessage by remember { mutableStateOf<String?>(null) }
+
+    suspend fun runUpdateCheck(silentIfLatest: Boolean) {
+        if (isCheckingUpdate) return
+        isCheckingUpdate = true
+        updateError = null
+        if (!silentIfLatest) {
+            updateStatusMessage = "새 버전 확인 중..."
+        }
+        AppUpdater.checkForUpdate()
+            .onSuccess { info ->
+                if (info == null) {
+                    if (!silentIfLatest) {
+                        updateStatusMessage = "현재 최신 버전(v${BuildConfig.VERSION_NAME})을 사용 중입니다."
+                    }
+                } else {
+                    pendingUpdate = info
+                    downloadedApkFile = null
+                    updateDownloadProgress = 0
+                    updateStatusMessage = "새 버전 v${info.version} 다운로드 중..."
+                    AppUpdater.downloadApk(context, info) { pct ->
+                        updateDownloadProgress = pct
+                    }.onSuccess { apkFile ->
+                        updateDownloadProgress = null
+                        downloadedApkFile = apkFile
+                        updateStatusMessage = "새 버전 v${info.version} 다운로드 완료"
+                        if (AppUpdater.canRequestPackageInstalls(context)) {
+                            AppUpdater.launchApkInstaller(context, apkFile)
+                        }
+                    }.onFailure { err ->
+                        updateDownloadProgress = null
+                        updateError = err.message ?: "APK 다운로드에 실패했습니다."
+                        updateStatusMessage = updateError
+                    }
+                }
+            }
+            .onFailure { err ->
+                if (!silentIfLatest) {
+                    updateStatusMessage = err.message ?: "업데이트 확인에 실패했습니다."
+                }
+            }
+        isCheckingUpdate = false
+    }
+
     LaunchedEffect(Unit) {
         repo.ensureDefaultLocalCalendar()
         repo.ensureDefaultBabyProfile()
+        runUpdateCheck(silentIfLatest = true)
     }
 
     LaunchedEffect(activeTab, sessionStatus) {
@@ -626,6 +690,14 @@ private fun CalCompanionScreen(
                     onChangeFirstDayOfWeek = onChangeFirstDayOfWeek,
                     onChangeShowHolidays = onChangeShowHolidays,
                     onChangeShowLunar = onChangeShowLunar,
+                    currentVersionLabel = "v${BuildConfig.VERSION_NAME} (빌드 #${BuildConfig.APP_BUILD_NUMBER})",
+                    isCheckingUpdate = isCheckingUpdate,
+                    updateStatusMessage = updateStatusMessage,
+                    onCheckForUpdate = {
+                        scope.launch {
+                            runUpdateCheck(silentIfLatest = false)
+                        }
+                    },
                 )
             }
         }
@@ -698,6 +770,79 @@ private fun CalCompanionScreen(
                 }
             },
             onDismiss = { sharingEvent = null }
+        )
+    }
+
+    val activeUpdate = pendingUpdate
+    if (activeUpdate != null) {
+        val canInstall = AppUpdater.canRequestPackageInstalls(context)
+        val apkReady = downloadedApkFile
+        val progress = updateDownloadProgress
+        AlertDialog(
+            onDismissRequest = {
+                if (progress == null) {
+                    pendingUpdate = null
+                }
+            },
+            title = { Text("새 업데이트 (v${activeUpdate.version})") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (activeUpdate.notes.isNotBlank()) {
+                        Text(activeUpdate.notes, style = MaterialTheme.typography.bodySmall)
+                    }
+                    when {
+                        progress != null -> {
+                            Text("업데이트 다운로드 중... ($progress%)")
+                            Spacer(modifier = Modifier.height(4.dp))
+                            LinearProgressIndicator(
+                                progress = { progress / 100f },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        updateError != null -> {
+                            Text(updateError ?: "", color = MaterialTheme.colorScheme.error)
+                        }
+                        apkReady != null && !canInstall -> {
+                            Text("자동 설치를 위해 '출처를 알 수 없는 앱 설치' 권한을 허용해 주세요.")
+                        }
+                        apkReady != null -> {
+                            Text("다운로드가 완료되었습니다. 설치 화면을 실행할 준비가 되었습니다.")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                when {
+                    progress != null -> {}
+                    updateError != null -> {
+                        Button(onClick = {
+                            scope.launch {
+                                pendingUpdate = null
+                                runUpdateCheck(silentIfLatest = false)
+                            }
+                        }) {
+                            Text("다시 시도")
+                        }
+                    }
+                    apkReady != null && !canInstall -> {
+                        Button(onClick = { AppUpdater.openInstallPermissionSettings(context) }) {
+                            Text("설치 권한 허용")
+                        }
+                    }
+                    apkReady != null -> {
+                        Button(onClick = { AppUpdater.launchApkInstaller(context, apkReady) }) {
+                            Text("지금 업데이트 설치")
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                if (progress == null) {
+                    TextButton(onClick = { pendingUpdate = null }) {
+                        Text("나중에")
+                    }
+                }
+            }
         )
     }
 }

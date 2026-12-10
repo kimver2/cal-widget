@@ -48,6 +48,9 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          CALWIDGET_BUILD_NUMBER: ${{ github.run_number }}
+          VITE_APP_BUILD_NUMBER: ${{ github.run_number }}
+          VITE_APP_VERSION: 0.1.${{ github.run_number }}
         run: npm run tauri --workspace=@cal-widget/desktop-windows -- build
 
       - name: Prepare Portable Windows Executable
@@ -93,15 +96,83 @@ jobs:
             echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > apps/android/app/google-services.json
           fi
 
+      - name: Decode signing keystore if provided
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > apps/android/app/calwidget-signing.jks
+          fi
+
       - name: Build Android Debug APK
         working-directory: apps/android
         env:
           SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-        run: gradle assembleDebug -PSUPABASE_URL="$SUPABASE_URL" -PSUPABASE_ANON_KEY="$SUPABASE_ANON_KEY" --no-daemon
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
+        run: gradle assembleDebug -PAPP_BUILD_NUMBER="${{ github.run_number }}" -PSUPABASE_URL="$SUPABASE_URL" -PSUPABASE_ANON_KEY="$SUPABASE_ANON_KEY" --no-daemon
 
       - uses: actions/upload-artifact@v4
         with:
           name: calwidget-android-apk
           path: apps/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+  publish-latest-release:
+    name: Publish Rolling Latest Release
+    needs: [build-windows-exe, build-android-apk]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: calwidget-windows-portable
+          path: dist-release
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: calwidget-android-apk
+          path: dist-release
+
+      - name: Generate version.json and update latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_NUM: ${{ github.run_number }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          WIN_SHA=$(sha256sum dist-release/CalWidget.exe | awk '{print $1}')
+          APK_SHA=$(sha256sum dist-release/app-debug.apk | awk '{print $1}')
+          COMMIT_MSG=$(git log -1 --pretty=%s "$COMMIT_SHA")
+          PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          export COMMIT_MSG PUBLISHED_AT WIN_SHA APK_SHA
+
+          python3 - <<'PY' > dist-release/version.json
+          import json, os
+          print(json.dumps({
+              "build": int(os.environ["BUILD_NUM"]),
+              "version": f"0.1.{os.environ['BUILD_NUM']}",
+              "commit": os.environ["COMMIT_SHA"][:7],
+              "notes": os.environ["COMMIT_MSG"],
+              "published_at": os.environ["PUBLISHED_AT"],
+              "windows_url": "https://github.com/kimver2/cal-widget/releases/download/latest/CalWidget.exe",
+              "windows_sha256": os.environ["WIN_SHA"],
+              "android_url": "https://github.com/kimver2/cal-widget/releases/download/latest/app-debug.apk",
+              "android_sha256": os.environ["APK_SHA"],
+          }, ensure_ascii=False, indent=2))
+          PY
+
+          TITLE="CalWidget Latest (v0.1.${BUILD_NUM})"
+          NOTES="자동 빌드 v0.1.${BUILD_NUM} (${COMMIT_SHA:0:7})\n\n변경사항: ${COMMIT_MSG}"
+
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest dist-release/CalWidget.exe dist-release/app-debug.apk dist-release/version.json --clobber
+            gh release edit latest --target "$COMMIT_SHA" --title "$TITLE" --notes "$NOTES"
+          else
+            gh release create latest dist-release/CalWidget.exe dist-release/app-debug.apk dist-release/version.json --target "$COMMIT_SHA" --title "$TITLE" --notes "$NOTES"
+          fi

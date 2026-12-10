@@ -4,9 +4,13 @@ import type { ThemeMode, UserPreferences } from '@cal-widget/shared';
 interface SettingsPopoverProps {
   preferences: UserPreferences;
   autostartEnabled: boolean;
+  appVersion: string;
+  updateStatusText: string | null;
+  isCheckingUpdate: boolean;
   notificationPermission: NotificationPermission | 'unsupported';
   onUpdatePreferences: (patch: Partial<UserPreferences>) => Promise<void> | void;
   onToggleAutostart: (enabled: boolean) => Promise<void> | void;
+  onCheckForUpdate: () => Promise<void> | void;
   onRequestNotificationPermission: () => Promise<unknown> | void;
   onClose: () => void;
 }
@@ -20,9 +24,13 @@ const THEME_OPTIONS: Array<{ value: ThemeMode; label: string }> = [
 export function SettingsPopover({
   preferences,
   autostartEnabled,
+  appVersion,
+  updateStatusText,
+  isCheckingUpdate,
   notificationPermission,
   onUpdatePreferences,
   onToggleAutostart,
+  onCheckForUpdate,
   onRequestNotificationPermission,
   onClose,
 }: SettingsPopoverProps) {
@@ -142,6 +150,20 @@ export function SettingsPopover({
             </button>
           )}
         </div>
+      </div>
+      <div className="settings-group">
+        <span className="field-label">앱 버전 및 업데이트</span>
+        <div className="notification-status-row">
+          <span className="field-hint">현재 버전: v{appVersion}</span>
+          <button
+            type="button"
+            disabled={isCheckingUpdate}
+            onClick={() => void onCheckForUpdate()}
+          >
+            {isCheckingUpdate ? '확인 중...' : '업데이트 확인'}
+          </button>
+        </div>
+        {updateStatusText && <span className="field-hint">{updateStatusText}</span>}
       </div>
     </div>
   );

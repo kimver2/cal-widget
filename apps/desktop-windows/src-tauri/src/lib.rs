@@ -1,3 +1,4 @@
+mod updater;
 mod win32_desktop;
 
 use serde::{Deserialize, Serialize};
@@ -107,12 +108,27 @@ fn clear_auth_session(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn check_for_update() -> Result<updater::UpdateCheckResult, String> {
+    updater::check_for_update()
+}
+
+#[tauri::command]
+fn download_and_apply_update(
+    app: AppHandle,
+    download_url: String,
+    expected_sha256: Option<String>,
+) -> Result<(), String> {
+    updater::download_and_apply_update(&app, download_url, expected_sha256)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             // 최초 실행 시 자동 실행을 기본 활성화하고, 실행 파일 위치가 바뀐 경우에도 경로를 최신화합니다.
             let handle = app.handle();
+            updater::cleanup_pending_update_file(handle);
             match read_autostart_pref(handle) {
                 None => {
                     if win32_desktop::set_autostart_enabled(true).is_ok() {
@@ -230,7 +246,9 @@ pub fn run() {
             set_autostart_enabled,
             load_auth_session,
             save_auth_session,
-            clear_auth_session
+            clear_auth_session,
+            check_for_update,
+            download_and_apply_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running CalWidget Tauri application");

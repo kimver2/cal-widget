@@ -10,6 +10,8 @@ if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 }
 
+val appBuildNumber = (project.findProperty("APP_BUILD_NUMBER") as String?)?.toIntOrNull() ?: 1
+
 android {
     namespace = "com.calwidget"
     compileSdk = 35
@@ -18,11 +20,31 @@ android {
         applicationId = "com.calwidget"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appBuildNumber
+        versionName = "0.1.$appBuildNumber"
 
+        buildConfigField("int", "APP_BUILD_NUMBER", "$appBuildNumber")
+        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://github.com/kimver2/cal-widget/releases/download/latest/version.json\"")
         buildConfigField("String", "SUPABASE_URL", "\"${project.findProperty("SUPABASE_URL") ?: ""}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${project.findProperty("SUPABASE_ANON_KEY") ?: ""}\"")
+    }
+
+    val signingKeystoreFile = file("calwidget-signing.jks")
+    val signingKeystorePass = (project.findProperty("ANDROID_KEYSTORE_PASS") as String?)
+        ?: System.getenv("ANDROID_KEYSTORE_PASS")
+    val signingKeyAlias = (project.findProperty("ANDROID_KEYSTORE_ALIAS") as String?)
+        ?: System.getenv("ANDROID_KEYSTORE_ALIAS")
+        ?: "calwidget"
+
+    signingConfigs {
+        if (signingKeystoreFile.exists() && !signingKeystorePass.isNullOrBlank()) {
+            getByName("debug") {
+                storeFile = signingKeystoreFile
+                storePassword = signingKeystorePass
+                keyAlias = signingKeyAlias
+                keyPassword = signingKeystorePass
+            }
+        }
     }
 
     buildFeatures {

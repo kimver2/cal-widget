@@ -64,6 +64,10 @@ fun SettingsAccountTab(
     onChangeFirstDayOfWeek: (Int) -> Unit,
     onChangeShowHolidays: (Boolean) -> Unit,
     onChangeShowLunar: (Boolean) -> Unit,
+    currentVersionLabel: String = "",
+    isCheckingUpdate: Boolean = false,
+    updateStatusMessage: String? = null,
+    onCheckForUpdate: () -> Unit = {},
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -262,6 +266,33 @@ fun SettingsAccountTab(
                 ) {
                     Text("음력 날짜 표시")
                     Switch(checked = showLunar, onCheckedChange = onChangeShowLunar)
+                }
+            }
+        }
+
+        // 5. 앱 업데이트
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("앱 버전 및 자동 업데이트", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                if (currentVersionLabel.isNotBlank()) {
+                    Text("현재 버전: $currentVersionLabel", style = MaterialTheme.typography.bodyMedium)
+                }
+                if (!updateStatusMessage.isNullOrBlank()) {
+                    Text(
+                        updateStatusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Button(
+                    onClick = onCheckForUpdate,
+                    enabled = !isCheckingUpdate,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (isCheckingUpdate) "업데이트 확인 중..." else "업데이트 확인 및 설치")
                 }
             }
         }
