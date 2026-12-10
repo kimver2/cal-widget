@@ -1,19 +1,19 @@
 :root {
-  --widget-opacity: 0.82;
-  --shell-bg-rgb: 20, 20, 22;
-  --shell-border-rgb: 237, 237, 237;
-  --cell-tint-rgb: 237, 237, 237;
-  --text-primary: #ededed;
-  --text-secondary: #a1a1a6;
-  --text-muted: #85858b;
-  --surface-bg: rgba(255, 255, 255, 0.05);
-  --surface-hover: rgba(255, 255, 255, 0.1);
-  --cell-bg: rgba(var(--cell-tint-rgb), calc(0.05 * var(--widget-opacity)));
-  --cell-hover: rgba(255, 255, 255, 0.09);
-  --modal-bg: #19191b;
-  --input-bg: rgba(255, 255, 255, 0.06);
-  --input-border: rgba(237, 237, 237, 0.12);
-  --divider: rgba(237, 237, 237, 0.09);
+  --widget-opacity: 0.85;
+  --shell-bg-rgb: 17, 24, 39;
+  --shell-border-rgb: 226, 232, 240;
+  --cell-tint-rgb: 226, 232, 240;
+  --text-primary: #ffffff;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --surface-bg: rgba(255, 255, 255, 0.08);
+  --surface-hover: rgba(255, 255, 255, 0.16);
+  --cell-bg: rgba(var(--cell-tint-rgb), calc(0.06 * var(--widget-opacity)));
+  --cell-hover: rgba(255, 255, 255, 0.12);
+  --modal-bg: #161b26;
+  --input-bg: rgba(255, 255, 255, 0.09);
+  --input-border: rgba(203, 213, 225, 0.24);
+  --divider: rgba(203, 213, 225, 0.16);
   --accent: #60a5fa;
   --accent-solid: #2563eb;
   color-scheme: dark;
@@ -52,26 +52,26 @@ body,
 }
 
 .widget-shell[data-theme='dark'] {
-  --shell-bg-rgb: 20, 20, 22;
-  --shell-border-rgb: 237, 237, 237;
-  --cell-tint-rgb: 237, 237, 237;
+  --shell-bg-rgb: 17, 24, 39;
+  --shell-border-rgb: 226, 232, 240;
+  --cell-tint-rgb: 226, 232, 240;
 }
 
 .widget-shell[data-theme='light'] {
-  --shell-bg-rgb: 248, 246, 242;
-  --shell-border-rgb: 31, 27, 22;
-  --cell-tint-rgb: 31, 27, 22;
-  --text-primary: #1f1b16;
-  --text-secondary: #5e554a;
-  --text-muted: #7b7266;
-  --surface-bg: rgba(31, 27, 22, 0.05);
-  --surface-hover: rgba(31, 27, 22, 0.1);
+  --shell-bg-rgb: 243, 246, 251;
+  --shell-border-rgb: 15, 23, 42;
+  --cell-tint-rgb: 15, 23, 42;
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+  --surface-bg: #ffffff;
+  --surface-hover: #e2e8f0;
   --cell-bg: rgba(var(--cell-tint-rgb), calc(0.04 * var(--widget-opacity)));
-  --cell-hover: rgba(31, 27, 22, 0.07);
+  --cell-hover: rgba(15, 23, 42, 0.08);
   --modal-bg: #ffffff;
-  --input-bg: rgba(31, 27, 22, 0.04);
-  --input-border: rgba(31, 27, 22, 0.12);
-  --divider: rgba(31, 27, 22, 0.09);
+  --input-bg: #f8fafc;
+  --input-border: #cbd5e1;
+  --divider: #e2e8f0;
   --accent: #2563eb;
   --accent-solid: #2563eb;
   color-scheme: light;
@@ -134,12 +134,20 @@ button:disabled {
 }
 
 button.active {
-  background: var(--surface-hover);
-  border-color: rgba(237, 237, 237, 0.28);
+  background: rgba(37, 99, 235, 0.34);
+  border-color: #60a5fa;
+  color: #ffffff;
+  font-weight: 600;
 }
 
 .widget-shell[data-theme='light'] button.active {
-  border-color: rgba(31, 27, 22, 0.28);
+  background: #2563eb;
+  border-color: #1d4ed8;
+  color: #ffffff;
+}
+
+input[type='checkbox'] {
+  accent-color: #2563eb;
 }
 
 button.primary-btn {
@@ -323,8 +331,8 @@ button.danger-btn {
 }
 
 .day-cell.today {
-  outline: 1px solid rgba(37, 99, 235, 0.55);
-  background: rgba(37, 99, 235, 0.1);
+  outline: 1.5px solid rgba(59, 130, 246, 0.78);
+  background: rgba(37, 99, 235, 0.14);
 }
 
 .day-cell-header {
@@ -737,9 +745,29 @@ button.danger-btn {
 }
 
 .chip-btn {
-  font-size: 11px;
-  padding: 3px 8px;
+  font-size: 11.5px;
+  padding: 4px 10px;
   border-radius: 999px;
+  border: 1px solid var(--input-border);
+}
+
+.chip-btn.active,
+.widget-shell[data-theme='light'] .chip-btn.active {
+  background: #2563eb;
+  border-color: #60a5fa;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 1px 6px rgba(37, 99, 235, 0.45);
+}
+
+.chip-btn.active::before {
+  content: '✓ ';
+  font-weight: 700;
+}
+
+.chip-btn.active:hover:not(:disabled) {
+  background: #1d4ed8;
+  border-color: #93c5fd;
 }
 
 .inline-input {

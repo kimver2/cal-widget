@@ -38,6 +38,7 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -268,11 +269,19 @@ fun EventEditorDialog(
                     Text("캘린더", style = MaterialTheme.typography.labelMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         calendars.forEach { cal ->
+                            val isSelected = selectedCalendarId == cal.id
                             FilterChip(
-                                selected = selectedCalendarId == cal.id,
+                                selected = isSelected,
                                 onClick = { if (!isEdit) selectedCalendarId = cal.id },
                                 enabled = !isEdit,
-                                label = { Text(cal.name) }
+                                colors = highContrastChipColors(),
+                                border = highContrastChipBorder(isSelected),
+                                label = {
+                                    Text(
+                                        text = if (isSelected) "✓ ${cal.name}" else cal.name,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                }
                             )
                         }
                     }
@@ -342,7 +351,14 @@ fun EventEditorDialog(
                         FilterChip(
                             selected = isSelected,
                             onClick = { rrule = ruleValue },
-                            label = { Text(label) }
+                            colors = highContrastChipColors(),
+                            border = highContrastChipBorder(isSelected),
+                            label = {
+                                Text(
+                                    text = if (isSelected) "✓ $label" else label,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
                         )
                     }
                 }
@@ -377,7 +393,14 @@ fun EventEditorDialog(
                                     (reminderMinutes + mins).sorted()
                                 }
                             },
-                            label = { Text(label) }
+                            colors = highContrastChipColors(),
+                            border = highContrastChipBorder(selected),
+                            label = {
+                                Text(
+                                    text = if (selected) "✓ $label" else label,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
                         )
                     }
                 }
@@ -387,10 +410,18 @@ fun EventEditorDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    val isDefaultColor = colorOverride == null
                     FilterChip(
-                        selected = colorOverride == null,
+                        selected = isDefaultColor,
                         onClick = { colorOverride = null },
-                        label = { Text("기본") }
+                        colors = highContrastChipColors(),
+                        border = highContrastChipBorder(isDefaultColor),
+                        label = {
+                            Text(
+                                text = if (isDefaultColor) "✓ 기본" else "기본",
+                                fontWeight = if (isDefaultColor) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
                     )
                     COLOR_PRESETS.forEach { hex ->
                         Box(
@@ -930,6 +961,24 @@ private fun TimeSlotPickerDialog(
         }
     )
 }
+
+@Composable
+private fun highContrastChipColors() = FilterChipDefaults.filterChipColors(
+    selectedContainerColor = MaterialTheme.colorScheme.primary,
+    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+    disabledSelectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+    disabledSelectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    labelColor = MaterialTheme.colorScheme.onSurface,
+)
+
+@Composable
+private fun highContrastChipBorder(selected: Boolean) = FilterChipDefaults.filterChipBorder(
+    enabled = true,
+    selected = selected,
+    borderColor = MaterialTheme.colorScheme.outlineVariant,
+    selectedBorderColor = MaterialTheme.colorScheme.primary,
+)
 
 fun openGoogleMaps(context: Context, query: String) {
     val encoded = Uri.encode(query.trim())

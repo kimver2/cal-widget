@@ -32,6 +32,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -86,44 +87,46 @@ private val CalLightColors = lightColorScheme(
     primary = Color(0xFF2563EB),
     onPrimary = Color.White,
     primaryContainer = Color(0xFFDBEAFE),
-    onPrimaryContainer = Color(0xFF1E3A8A),
-    secondary = Color(0xFF5E554A),
+    onPrimaryContainer = Color(0xFF1D4ED8),
+    secondary = Color(0xFF334155),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE7E3DC),
-    onSecondaryContainer = Color(0xFF1F1B16),
-    background = Color(0xFFF8F6F2),
-    onBackground = Color(0xFF1F1B16),
-    surface = Color(0xFFF8F6F2),
-    onSurface = Color(0xFF1F1B16),
-    surfaceVariant = Color(0xFFEFECE6),
-    onSurfaceVariant = Color(0xFF5E554A),
+    secondaryContainer = Color(0xFF2563EB),
+    onSecondaryContainer = Color.White,
+    background = Color(0xFFF3F6FB),
+    onBackground = Color(0xFF0F172A),
+    surface = Color(0xFFF3F6FB),
+    onSurface = Color(0xFF0F172A),
+    surfaceVariant = Color(0xFFE2E8F0),
+    onSurfaceVariant = Color(0xFF475569),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFFCFBF8),
-    surfaceContainer = Color(0xFFF4F1EB),
-    surfaceContainerHigh = Color(0xFFECE8E0),
-    outlineVariant = Color(0xFFE2DDD4),
+    surfaceContainerLow = Color(0xFFF8FAFC),
+    surfaceContainer = Color(0xFFFFFFFF),
+    surfaceContainerHigh = Color(0xFFFFFFFF),
+    outline = Color(0xFF94A3B8),
+    outlineVariant = Color(0xFFCBD5E1),
 )
 
 private val CalDarkColors = darkColorScheme(
-    primary = Color(0xFF60A5FA),
-    onPrimary = Color(0xFF0F172A),
-    primaryContainer = Color(0xFF1E3A5F),
+    primary = Color(0xFF3B82F6),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF1E3A8A),
     onPrimaryContainer = Color(0xFFDBEAFE),
-    secondary = Color(0xFFA1A1A6),
-    onSecondary = Color(0xFF141415),
-    secondaryContainer = Color(0xFF27272A),
-    onSecondaryContainer = Color(0xFFEDEDED),
-    background = Color(0xFF141415),
-    onBackground = Color(0xFFEDEDED),
-    surface = Color(0xFF141415),
-    onSurface = Color(0xFFEDEDED),
-    surfaceVariant = Color(0xFF232325),
-    onSurfaceVariant = Color(0xFFA1A1A6),
-    surfaceContainerLowest = Color(0xFF19191B),
-    surfaceContainerLow = Color(0xFF19191B),
-    surfaceContainer = Color(0xFF1D1D20),
-    surfaceContainerHigh = Color(0xFF26262A),
-    outlineVariant = Color(0xFF2C2C30),
+    secondary = Color(0xFF94A3B8),
+    onSecondary = Color(0xFF0F172A),
+    secondaryContainer = Color(0xFF2563EB),
+    onSecondaryContainer = Color.White,
+    background = Color(0xFF0F172A),
+    onBackground = Color(0xFFF8FAFC),
+    surface = Color(0xFF0F172A),
+    onSurface = Color(0xFFF8FAFC),
+    surfaceVariant = Color(0xFF1E293B),
+    onSurfaceVariant = Color(0xFF94A3B8),
+    surfaceContainerLowest = Color(0xFF1E293B),
+    surfaceContainerLow = Color(0xFF1E293B),
+    surfaceContainer = Color(0xFF1E293B),
+    surfaceContainerHigh = Color(0xFF1E293B),
+    outline = Color(0xFF64748B),
+    outlineVariant = Color(0xFF334155),
 )
 
 class MainActivity : ComponentActivity() {
@@ -492,10 +495,18 @@ private fun CalCompanionScreen(
             )
         },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+            val navColors = NavigationBarItemDefaults.colors(
+                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                selectedIconColor = MaterialTheme.colorScheme.primary,
+                selectedTextColor = MaterialTheme.colorScheme.primary,
+                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest) {
                 NavigationBarItem(
                     selected = activeTab == 0,
                     onClick = { activeTab = 0 },
+                    colors = navColors,
                     icon = {
                         Icon(
                             painter = painterResource(R.drawable.ic_nav_calendar),
@@ -507,6 +518,7 @@ private fun CalCompanionScreen(
                 NavigationBarItem(
                     selected = activeTab == 1,
                     onClick = { activeTab = 1 },
+                    colors = navColors,
                     icon = {
                         Icon(
                             painter = painterResource(R.drawable.ic_nav_baby),
@@ -518,6 +530,7 @@ private fun CalCompanionScreen(
                 NavigationBarItem(
                     selected = activeTab == 2,
                     onClick = { activeTab = 2 },
+                    colors = navColors,
                     icon = {
                         Icon(
                             painter = painterResource(R.drawable.ic_nav_agenda),
@@ -529,6 +542,7 @@ private fun CalCompanionScreen(
                 NavigationBarItem(
                     selected = activeTab == 3,
                     onClick = { activeTab = 3 },
+                    colors = navColors,
                     icon = {
                         Icon(
                             painter = painterResource(R.drawable.ic_nav_settings),
