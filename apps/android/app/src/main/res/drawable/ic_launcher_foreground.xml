@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 그림자 카드 -->
+    <path
+        android:pathData="M27,31.5 L81,31.5 A8,8 0 0 1 89,39.5 L89,77.5 A8,8 0 0 1 81,85.5 L27,85.5 A8,8 0 0 1 19,77.5 L19,39.5 A8,8 0 0 1 27,31.5 Z"
+        android:fillColor="#260B1120" />
+
+    <!-- 흰색 캘린더 본체 -->
+    <path
+        android:pathData="M27,29 L81,29 A8,8 0 0 1 89,37 L89,75 A8,8 0 0 1 81,83 L27,83 A8,8 0 0 1 19,75 L19,37 A8,8 0 0 1 27,29 Z"
+        android:fillColor="#FFFFFFFF" />
+
+    <!-- 상단 짙은 코발트 헤더 -->
+    <path
+        android:pathData="M27,29 L81,29 A8,8 0 0 1 89,37 L89,44 L19,44 L19,37 A8,8 0 0 1 27,29 Z"
+        android:fillColor="#FF1E3A8A" />
+
+    <!-- 상단 바인더 링 2개 -->
+    <path
+        android:pathData="M36,22 A3,3 0 0 1 42,22 L42,32 A3,3 0 0 1 36,32 Z"
+        android:fillColor="#FFE2E8F0" />
+    <path
+        android:pathData="M66,22 A3,3 0 0 1 72,22 L72,32 A3,3 0 0 1 66,32 Z"
+        android:fillColor="#FFE2E8F0" />
+
+    <!-- 3x3 달력 격자 (1행) -->
+    <path android:pathData="M28.5,51 h11 a2,2 0 0 1 2,2 v4 a2,2 0 0 1 -2,2 h-11 a2,2 0 0 1 -2,-2 v-4 a2,2 0 0 1 2,-2 z" android:fillColor="#FFCBD5E1" />
+    <path android:pathData="M48.5,51 h11 a2,2 0 0 1 2,2 v4 a2,2 0 0 1 -2,2 h-11 a2,2 0 0 1 -2,-2 v-4 a2,2 0 0 1 2,-2 z" android:fillColor="#FFCBD5E1" />
+    <path android:pathData="M68.5,51 h11 a2,2 0 0 1 2,2 v4 a2,2 0 0 1 -2,2 h-11 a2,2 0 0 1 -2,-2 v-4 a2,2 0 0 1 2,-2 z" android:fillColor="#FF93C5FD" />
+
+    <!-- 2행 (중앙 오늘 강조 코랄 포인트) -->
+    <path android:pathData="M28.5,61.5 h11 a2,2 0 0 1 2,2 v4 a2,2 0 0 1 -2,2 h-11 a2,2 0 0 1 -2,-2 v-4 a2,2 0 0 1 2,-2 z" android:fillColor="#FFCBD5E1" />
+    <path android:pathData="M48.5,61.5 h11 a2,2 0 0 1 2,2 v4 a2,2 0 0 1 -2,2 h-11 a2,2 0 0 1 -2,-2 v-4 a2,2 0 0 1 2,-2 z" android:fillColor="#FFFB7185" />
+    <path android:pathData="M68.5,61.5 h11 a2,2 0 0 1 2,2 v4 a2,2 0 0 1 -2,2 h-11 a2,2 0 0 1 -2,-2 v-4 a2,2 0 0 1 2,-2 z" android:fillColor="#FFCBD5E1" />
+
+    <!-- 3행 -->
+    <path android:pathData="M28.5,72 h11 a2,2 0 0 1 2,2 v3 a2,2 0 0 1 -2,2 h-11 a2,2 0 0 1 -2,-2 v-3 a2,2 0 0 1 2,-2 z" android:fillColor="#FFE2E8F0" />
+    <path android:pathData="M48.5,72 h11 a2,2 0 0 1 2,2 v3 a2,2 0 0 1 -2,2 h-11 a2,2 0 0 1 -2,-2 v-3 a2,2 0 0 1 2,-2 z" android:fillColor="#FF60A5FA" />
+    <path android:pathData="M68.5,72 h11 a2,2 0 0 1 2,2 v3 a2,2 0 0 1 -2,2 h-11 a2,2 0 0 1 -2,-2 v-3 a2,2 0 0 1 2,-2 z" android:fillColor="#FFE2E8F0" />
+</vector>

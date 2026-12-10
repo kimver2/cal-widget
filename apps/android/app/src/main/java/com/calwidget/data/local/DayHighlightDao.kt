@@ -12,6 +12,9 @@ interface DayHighlightDao {
     @Query("SELECT * FROM calendar_day_highlights WHERE deletedAt IS NULL")
     fun observeActiveHighlights(): Flow<List<DayHighlightEntity>>
 
+    @Query("SELECT * FROM calendar_day_highlights WHERE deletedAt IS NULL")
+    suspend fun getActiveHighlightsSnapshot(): List<DayHighlightEntity>
+
     @Query("SELECT * FROM calendar_day_highlights WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): DayHighlightEntity?
 

@@ -22,6 +22,7 @@ import androidx.glance.layout.Alignment
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
@@ -32,44 +33,57 @@ import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.calwidget.data.local.CalDatabase
+import com.calwidget.data.local.CalendarEntity
+import com.calwidget.data.local.DayHighlightEntity
 import com.calwidget.data.local.EventEntity
+import com.calwidget.ui.EventOccurrence
 import com.calwidget.ui.MainActivity
 import com.calwidget.ui.MonthCell
 import com.calwidget.ui.buildMonthGrid
 import com.calwidget.ui.expandEventsForRange
 import com.calwidget.ui.getKoreanHoliday
+import com.calwidget.ui.parseColorHex
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 class CalGlanceWidget : GlanceAppWidget() {
 
     companion object {
         private val SMALL_SIZE = DpSize(180.dp, 120.dp)
-        private val MEDIUM_SIZE = DpSize(250.dp, 200.dp)
-        private val LARGE_SIZE = DpSize(300.dp, 280.dp)
+        private val MEDIUM_SIZE = DpSize(250.dp, 220.dp)
+        private val LARGE_SIZE = DpSize(300.dp, 310.dp)
+        private val XLARGE_SIZE = DpSize(340.dp, 420.dp)
     }
 
     override val sizeMode: SizeMode = SizeMode.Responsive(
-        setOf(SMALL_SIZE, MEDIUM_SIZE, LARGE_SIZE)
+        setOf(SMALL_SIZE, MEDIUM_SIZE, LARGE_SIZE, XLARGE_SIZE)
     )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val db = CalDatabase.getInstance(context)
         val calendars = db.calendarDao().getActiveCalendarsSnapshot()
         val visibleIds = calendars.filter { it.isVisible }.map { it.id }.toSet()
-        val allEvents = db.eventDao().getActiveEventsSnapshot(limit = 100)
+        val calendarMap = calendars.associateBy { it.id }
+
+        val allEvents = db.eventDao().getActiveEventsSnapshot(limit = 150)
         val visibleEvents = if (visibleIds.isEmpty()) {
             allEvents
         } else {
             allEvents.filter { it.calendarId in visibleIds }
         }
+
+        val highlights = db.dayHighlightDao().getActiveHighlightsSnapshot()
+        val highlightByDate = highlights
+            .filter { it.deletedAt == null && (visibleIds.isEmpty() || it.calendarId in visibleIds) }
+            .associateBy { it.dateKey }
+
         val today = LocalDate.now()
         val currentMonth = YearMonth.from(today)
         val rawCells = buildMonthGrid(currentMonth, firstDayOfWeek = 0)
-        // 해당 월의 마지막 날이 5주차 안에 끝나면 5주(35칸)만 사용해 위젯 공간 확보
         val weeks = rawCells.chunked(7).let { allWeeks ->
             if (allWeeks.size == 6 && allWeeks[5].none { it.isCurrentMonth }) {
                 allWeeks.take(5)
@@ -83,14 +97,15 @@ class CalGlanceWidget : GlanceAppWidget() {
         } else {
             expandEventsForRange(visibleEvents, flatCells.first().date, flatCells.last().date)
         }
-        val eventDates = occurrencesByDate.filterValues { it.isNotEmpty() }.keys
 
         provideContent {
             CalWidgetContent(
                 today = today,
                 currentMonth = currentMonth,
                 weeks = weeks,
-                eventDates = eventDates,
+                occurrencesByDate = occurrencesByDate,
+                highlightByDate = highlightByDate,
+                calendarMap = calendarMap,
                 events = visibleEvents,
             )
         }
@@ -102,27 +117,29 @@ private fun CalWidgetContent(
     today: LocalDate,
     currentMonth: YearMonth,
     weeks: List<List<MonthCell>>,
-    eventDates: Set<String>,
+    occurrencesByDate: Map<String, List<EventOccurrence>>,
+    highlightByDate: Map<String, DayHighlightEntity>,
+    calendarMap: Map<String, CalendarEntity>,
     events: List<EventEntity>,
 ) {
     val size = LocalSize.current
-    val showMonthGrid = size.height >= 190.dp && size.width >= 240.dp
-    val showEventsBelowGrid = size.height >= 270.dp
+    val showMonthGrid = size.height >= 200.dp && size.width >= 240.dp
+    val maxEventsPerCell = when {
+        size.height >= 390.dp -> 3
+        size.height >= 290.dp -> 2
+        else -> 1
+    }
     val headerLabel = if (showMonthGrid) {
         "${currentMonth.year}년 ${currentMonth.monthValue}월"
     } else {
-        today.format(DateTimeFormatter.ofPattern("yyyy.MM.dd (E)"))
-    }
-    val maxEvents = when {
-        showMonthGrid && showEventsBelowGrid -> 3
-        showMonthGrid -> 0
-        else -> 4
+        today.format(DateTimeFormatter.ofPattern("yyyy.MM.dd (E)", Locale.KOREAN))
     }
 
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
-            .background(Color(0xD912161E))
+            .background(Color(0xE6111622))
+            .cornerRadius(20.dp)
             .padding(10.dp)
     ) {
         Row(
@@ -135,19 +152,19 @@ private fun CalWidgetContent(
                     .defaultWeight()
                     .clickable(actionStartActivity<MainActivity>()),
                 style = TextStyle(
-                    color = ColorProvider(Color(0xFFF3F6FC)),
-                    fontSize = 14.sp,
+                    color = ColorProvider(Color(0xFFF8FAFC)),
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Bold
                 )
             )
             Text(
                 text = "↻",
                 modifier = GlanceModifier
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
                     .clickable(actionRunCallback<RefreshWidgetAction>()),
                 style = TextStyle(
-                    color = ColorProvider(Color(0xFFA0AEC0)),
-                    fontSize = 14.sp,
+                    color = ColorProvider(Color(0xFF94A3B8)),
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Bold
                 )
             )
@@ -158,69 +175,178 @@ private fun CalWidgetContent(
                     .clickable(actionStartActivity<MainActivity>()),
                 style = TextStyle(
                     color = ColorProvider(Color(0xFF60A5FA)),
-                    fontSize = 16.sp,
+                    fontSize = 20.sp,
                     fontWeight = FontWeight.Bold
                 )
             )
         }
 
         if (showMonthGrid) {
-            Spacer(modifier = GlanceModifier.height(4.dp))
-            MiniMonthGrid(weeks = weeks, eventDates = eventDates)
-        }
-
-        if (maxEvents > 0) {
             Spacer(modifier = GlanceModifier.height(6.dp))
-            if (events.isEmpty()) {
-                Text(
-                    text = "등록된 일정/메모가 없습니다. 탭하여 추가하세요.",
-                    modifier = GlanceModifier
-                        .fillMaxWidth()
-                        .clickable(actionStartActivity<MainActivity>()),
-                    style = TextStyle(
-                        color = ColorProvider(Color(0xFFA0AEC0)),
-                        fontSize = 11.sp
-                    )
+            WeekdayHeaderRow()
+            Spacer(modifier = GlanceModifier.height(4.dp))
+            FullMonthGrid(
+                weeks = weeks,
+                occurrencesByDate = occurrencesByDate,
+                highlightByDate = highlightByDate,
+                calendarMap = calendarMap,
+                maxEventsPerCell = maxEventsPerCell,
+                modifier = GlanceModifier.fillMaxWidth().defaultWeight()
+            )
+        } else {
+            Spacer(modifier = GlanceModifier.height(6.dp))
+            CompactEventList(events = events, maxEvents = 4)
+        }
+    }
+}
+
+@Composable
+private fun WeekdayHeaderRow() {
+    val dayLabels = listOf("일", "월", "화", "수", "목", "금", "토")
+    Row(modifier = GlanceModifier.fillMaxWidth()) {
+        for (i in 0..6) {
+            Text(
+                text = dayLabels[i],
+                modifier = GlanceModifier
+                    .defaultWeight()
+                    .padding(vertical = 2.dp),
+                style = TextStyle(
+                    color = ColorProvider(
+                        when (i) {
+                            0 -> Color(0xFFF87171)
+                            6 -> Color(0xFF60A5FA)
+                            else -> Color(0xFF94A3B8)
+                        }
+                    ),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
                 )
-            } else {
-                events.take(maxEvents).forEach { ev ->
-                    val timePrefix = formatEventTimePrefix(ev)
-                    val locationSuffix = if (!ev.location.isNullOrBlank()) " 📍" else ""
-                    Row(
+            )
+        }
+    }
+}
+
+@Composable
+private fun FullMonthGrid(
+    weeks: List<List<MonthCell>>,
+    occurrencesByDate: Map<String, List<EventOccurrence>>,
+    highlightByDate: Map<String, DayHighlightEntity>,
+    calendarMap: Map<String, CalendarEntity>,
+    maxEventsPerCell: Int,
+    modifier: GlanceModifier = GlanceModifier,
+) {
+    // Glance 컨테이너 직접 자식 수 제한(<= 10) 준수: 주 Row 최대 6개, 각 주 Row에 셀 Column 7개
+    Column(modifier = modifier) {
+        weeks.forEach { week ->
+            Row(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .defaultWeight()
+                    .padding(vertical = 1.dp)
+            ) {
+                week.forEach { cell ->
+                    val dayOccurrences = occurrencesByDate[cell.dateKey].orEmpty()
+                    val holiday = getKoreanHoliday(cell.date)
+                    val highlight = highlightByDate[cell.dateKey]
+                    val isRedDay = cell.dayOfWeek == 0 || holiday != null
+                    val isBlueDay = !isRedDay && cell.dayOfWeek == 6
+
+                    val cellBg = when {
+                        highlight != null -> parseColorHex(highlight.bgColor, Color(0x263B82F6))
+                        cell.isToday -> Color(0x333B82F6)
+                        cell.isCurrentMonth -> Color(0x12FFFFFF)
+                        else -> Color.Transparent
+                    }
+                    val dateTextColor = when {
+                        cell.isToday -> Color(0xFFFFFFFF)
+                        !cell.isCurrentMonth -> Color(0xFF64748B)
+                        isRedDay -> Color(0xFFF87171)
+                        isBlueDay -> Color(0xFF60A5FA)
+                        else -> Color(0xFFF8FAFC)
+                    }
+
+                    Column(
                         modifier = GlanceModifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .defaultWeight()
+                            .fillMaxHeight()
+                            .padding(horizontal = 1.dp, vertical = 2.dp)
+                            .background(cellBg)
+                            .cornerRadius(8.dp)
+                            .clickable(actionStartActivity<MainActivity>()),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = if (ev.isCompleted) "☑" else "☐",
-                            modifier = GlanceModifier
-                                .padding(end = 6.dp)
-                                .clickable(
-                                    actionRunCallback<ToggleEventCompleteAction>(
-                                        actionParametersOf(EventIdParamKey to ev.id)
-                                    )
-                                ),
+                            text = "${cell.date.dayOfMonth}",
+                            modifier = if (cell.isToday) {
+                                GlanceModifier
+                                    .background(Color(0xFF2563EB))
+                                    .cornerRadius(10.dp)
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                            } else {
+                                GlanceModifier.padding(horizontal = 2.dp, vertical = 1.dp)
+                            },
                             style = TextStyle(
-                                color = ColorProvider(
-                                    if (ev.isCompleted) Color(0xFF718096) else Color(0xFF60A5FA)
-                                ),
-                                fontSize = 12.sp
-                            )
-                        )
-                        Text(
-                            text = "$timePrefix${ev.title}$locationSuffix",
-                            modifier = GlanceModifier
-                                .defaultWeight()
-                                .clickable(actionStartActivity<MainActivity>()),
-                            style = TextStyle(
-                                color = ColorProvider(
-                                    if (ev.isCompleted) Color(0xFF718096) else Color(0xFFE2E8F0)
-                                ),
-                                fontSize = 11.sp
+                                color = ColorProvider(dateTextColor),
+                                fontSize = 12.sp,
+                                fontWeight = if (cell.isToday) FontWeight.Bold else FontWeight.Medium,
+                                textAlign = TextAlign.Center
                             ),
                             maxLines = 1
                         )
+
+                        if (holiday != null && cell.isCurrentMonth) {
+                            Text(
+                                text = holiday,
+                                modifier = GlanceModifier.fillMaxWidth().padding(horizontal = 1.dp),
+                                style = TextStyle(
+                                    color = ColorProvider(Color(0xFFF87171)),
+                                    fontSize = 8.sp,
+                                    textAlign = TextAlign.Center
+                                ),
+                                maxLines = 1
+                            )
+                        }
+
+                        dayOccurrences.take(maxEventsPerCell).forEach { occ ->
+                            val rawColor = occ.event.colorOverride
+                                ?: calendarMap[occ.event.calendarId]?.color
+                            val baseColor = parseColorHex(rawColor, Color(0xFF4F8EF7))
+                            val chipBg = if (occ.event.isCompleted) {
+                                baseColor.copy(alpha = 0.14f)
+                            } else {
+                                baseColor.copy(alpha = 0.34f)
+                            }
+                            val titlePrefix = if (occ.event.isCompleted) "✓ " else ""
+                            Text(
+                                text = "$titlePrefix${occ.event.title}",
+                                modifier = GlanceModifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp, vertical = 1.dp)
+                                    .background(chipBg)
+                                    .cornerRadius(4.dp),
+                                style = TextStyle(
+                                    color = ColorProvider(
+                                        if (occ.event.isCompleted) Color(0xFF94A3B8) else Color(0xFFF8FAFC)
+                                    ),
+                                    fontSize = 9.sp,
+                                    textAlign = TextAlign.Start
+                                ),
+                                maxLines = 1
+                            )
+                        }
+
+                        if (dayOccurrences.size > maxEventsPerCell) {
+                            Text(
+                                text = "+${dayOccurrences.size - maxEventsPerCell}",
+                                style = TextStyle(
+                                    color = ColorProvider(Color(0xFF60A5FA)),
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -229,72 +355,59 @@ private fun CalWidgetContent(
 }
 
 @Composable
-private fun MiniMonthGrid(
-    weeks: List<List<MonthCell>>,
-    eventDates: Set<String>,
-) {
-    val dayLabels = listOf("일", "월", "화", "수", "목", "금", "토")
-
-    // Glance는 단일 컨테이너 직접 자식 수가 최대 10개로 제한되므로 요일 헤더 1행 + 주 5~6행(<=7)만 배치
+private fun CompactEventList(events: List<EventEntity>, maxEvents: Int) {
+    if (events.isEmpty()) {
+        Text(
+            text = "등록된 일정/메모가 없습니다. 탭하여 추가하세요.",
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .clickable(actionStartActivity<MainActivity>()),
+            style = TextStyle(
+                color = ColorProvider(Color(0xFFA0AEC0)),
+                fontSize = 11.sp
+            )
+        )
+        return
+    }
     Column(modifier = GlanceModifier.fillMaxWidth()) {
-        Row(modifier = GlanceModifier.fillMaxWidth()) {
-            for (i in 0..6) {
+        events.take(maxEvents).forEach { ev ->
+            val timePrefix = formatEventTimePrefix(ev)
+            val locationSuffix = if (!ev.location.isNullOrBlank()) " 📍" else ""
+            Row(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = dayLabels[i],
+                    text = if (ev.isCompleted) "☑" else "☐",
                     modifier = GlanceModifier
-                        .defaultWeight()
-                        .padding(vertical = 1.dp),
+                        .padding(end = 6.dp)
+                        .clickable(
+                            actionRunCallback<ToggleEventCompleteAction>(
+                                actionParametersOf(EventIdParamKey to ev.id)
+                            )
+                        ),
                     style = TextStyle(
                         color = ColorProvider(
-                            when (i) {
-                                0 -> Color(0xFFF87171)
-                                6 -> Color(0xFF60A5FA)
-                                else -> Color(0xFFA0AEC0)
-                            }
+                            if (ev.isCompleted) Color(0xFF718096) else Color(0xFF60A5FA)
                         ),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center
+                        fontSize = 12.sp
                     )
                 )
-            }
-        }
-
-        weeks.forEach { week ->
-            Row(modifier = GlanceModifier.fillMaxWidth()) {
-                week.forEach { cell ->
-                    val hasEvent = cell.dateKey in eventDates
-                    val isHoliday = getKoreanHoliday(cell.date) != null
-                    val textColor = when {
-                        cell.isToday -> Color(0xFFFFFFFF)
-                        !cell.isCurrentMonth -> Color(0xFF4A5568)
-                        cell.dayOfWeek == 0 || isHoliday -> Color(0xFFF87171)
-                        cell.dayOfWeek == 6 -> Color(0xFF60A5FA)
-                        else -> Color(0xFFF3F6FC)
-                    }
-                    val cellBg = if (cell.isToday) Color(0xFF2563EB) else Color.Transparent
-
-                    Column(
-                        modifier = GlanceModifier
-                            .defaultWeight()
-                            .padding(horizontal = 1.dp, vertical = 2.dp)
-                            .background(cellBg)
-                            .cornerRadius(6.dp)
-                            .clickable(actionStartActivity<MainActivity>()),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = if (hasEvent) "${cell.date.dayOfMonth}•" else "${cell.date.dayOfMonth}",
-                            style = TextStyle(
-                                color = ColorProvider(textColor),
-                                fontSize = 11.sp,
-                                fontWeight = if (cell.isToday) FontWeight.Bold else FontWeight.Normal,
-                                textAlign = TextAlign.Center
-                            ),
-                            maxLines = 1
-                        )
-                    }
-                }
+                Text(
+                    text = "$timePrefix${ev.title}$locationSuffix",
+                    modifier = GlanceModifier
+                        .defaultWeight()
+                        .clickable(actionStartActivity<MainActivity>()),
+                    style = TextStyle(
+                        color = ColorProvider(
+                            if (ev.isCompleted) Color(0xFF718096) else Color(0xFFE2E8F0)
+                        ),
+                        fontSize = 11.sp
+                    ),
+                    maxLines = 1
+                )
             }
         }
     }

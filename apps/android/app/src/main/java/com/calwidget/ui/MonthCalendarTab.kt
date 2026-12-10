@@ -59,6 +59,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 private val HIGHLIGHT_SWATCHES = listOf(
     "#334F8EF7",
@@ -365,7 +366,7 @@ fun MonthCalendarTab(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = selectedDate.format(DateTimeFormatter.ofPattern("M월 d일 (E)")),
+                    text = selectedDate.format(DateTimeFormatter.ofPattern("M월 d일 (E)", Locale.KOREAN)),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
