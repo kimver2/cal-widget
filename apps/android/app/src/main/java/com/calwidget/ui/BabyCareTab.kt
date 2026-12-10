@@ -222,8 +222,8 @@ fun BabyCareTab(
                                 val birth = runCatching { LocalDate.parse(babyProfile.birthDate.take(10)) }.getOrNull()
                                 val daysOld = birth?.let { ChronoUnit.DAYS.between(it, today).toInt() + 1 }
                                 val genderLabel = when (babyProfile.gender) {
-                                    "male" -> "남아"
-                                    "female" -> "여아"
+                                    "male" -> "남"
+                                    "female" -> "여"
                                     else -> ""
                                 }
                                 Text(
@@ -462,20 +462,6 @@ fun BabyCareTab(
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        listOf("해열제", "처방약", "비타민D").forEach { med ->
-                            FilterChip(
-                                selected = false,
-                                onClick = { onAddMedicineQuick(med) },
-                                label = { Text("💊 $med", fontSize = 12.sp, maxLines = 1, softWrap = false) },
                             )
                         }
                     }
@@ -966,7 +952,7 @@ private fun TempMedicineDialog(
 ) {
     var tempText by remember { mutableStateOf("") }
     var memo by remember { mutableStateOf("") }
-    val quickMeds = listOf("해열제", "유산균", "비타민D", "콧물약")
+    val quickMeds = listOf("해열제", "처방약", "비타민D", "유산균", "콧물약")
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -985,7 +971,7 @@ private fun TempMedicineDialog(
                         FilterChip(
                             selected = memo == med,
                             onClick = { memo = med },
-                            label = { Text(med) }
+                            label = { Text("💊 $med", maxLines = 1, softWrap = false) }
                         )
                     }
                 }

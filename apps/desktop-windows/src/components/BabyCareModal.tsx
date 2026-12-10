@@ -334,9 +334,9 @@ export function BabyCareModal({
               <div className="baby-card-row">
                 <div>
                   <div className="baby-profile-title">
-                    {ageLabel ?? '신유하 (여아) 프로필을 등록해 주세요'}
+                    {ageLabel ?? '신유하 (여) 프로필을 등록해 주세요'}
                     {activeProfile
-                      ? ` (${activeProfile.gender === 'male' ? '남아' : '여아'})`
+                      ? ` (${activeProfile.gender === 'male' ? '남' : '여'})`
                       : ''}
                   </div>
                   {activeProfile && (
