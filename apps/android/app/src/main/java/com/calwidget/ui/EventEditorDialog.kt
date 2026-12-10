@@ -967,7 +967,6 @@ private fun highContrastChipColors() = FilterChipDefaults.filterChipColors(
     selectedContainerColor = MaterialTheme.colorScheme.primary,
     selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
     disabledSelectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-    disabledSelectedLabelColor = MaterialTheme.colorScheme.onPrimary,
     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     labelColor = MaterialTheme.colorScheme.onSurface,
 )
