@@ -35,7 +35,7 @@
 
 - 사용자가 별도로 보류를 요청하지 않는 한, 기능 추가·수정 및 `cal-verify` 검증을 마친 뒤 **커밋 → `git push` → GitHub Actions 자동 빌드/배포 확인**까지 자동으로 완료합니다.
 - `main` 브랜치 푸시 시 `.github/workflows/build.yml`이 Windows(`.exe`/`.msi`) 및 Android(`.apk`) 아티팩트를 자동 빌드합니다.
-- **빌드 성공 시 로컬 설치 파일 자동 업데이트**: `.github/workflows/build.yml` 빌드가 성공하면, 최신 아티팩트(`calwidget-windows-installer`의 `.exe`, `calwidget-android-apk`의 `.apk`)를 `gh run download`로 내려받아 프로젝트 루트 폴더의 설치 파일을 항상 최신본으로 덮어씁니다. (단, `.exe`/`.msi`/`.apk` 파일은 Git에 커밋하지 않고 `.gitignore`로 제외를 유지합니다.)
+- **빌드 성공 시 로컬 설치 파일 및 Google Drive 자동 업데이트**: `.github/workflows/build.yml` 빌드가 성공하면, 최신 아티팩트(`calwidget-windows-installer`의 `.exe`, `calwidget-android-apk`의 `.apk`)를 `gh run download`로 내려받아 프로젝트 루트 폴더의 설치 파일을 항상 최신본으로 덮어쓰고, Google Drive 공유 폴더(`https://drive.google.com/drive/folders/1Btr6UZ8mebgRLHjPxT53AE3y2ojNlQtr`, 폴더 ID `1Btr6UZ8mebgRLHjPxT53AE3y2ojNlQtr`)의 동일 파일도 `gdrive mutate update`(미존재 시 `gdrive mutate upload --parent`)로 최신본으로 업데이트합니다. (단, `.exe`/`.msi`/`.apk` 파일은 Git에 커밋하지 않고 `.gitignore`로 제외를 유지합니다.)
 - `supabase/**` 경로가 변경되면 `.github/workflows/deploy-supabase.yml`이 Edge Functions(`push-sync-notify`, `cleanup-expired-attachments`) 및 DB 마이그레이션(`SUPABASE_DB_PASSWORD` 시크릿 설정 시)을 자동 배포합니다.
 - `supabase/**`, 공유 헬퍼, 인증·보안 관련 코드를 변경할 때는 배포 전 `cal-security-review` 체크리스트를 함께 점검합니다.
 - `.env`, `google-services.json`, 서비스 계정 JSON, Access Token 등 비밀정보는 절대 커밋하거나 로그에 출력하지 않습니다.
