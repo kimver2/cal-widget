@@ -1,0 +1,616 @@
+package com.calwidget.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.calwidget.data.local.CalendarEntity
+import com.calwidget.data.local.DayHighlightEntity
+import com.calwidget.data.local.EventEntity
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val HIGHLIGHT_SWATCHES = listOf(
+    "#334F8EF7",
+    "#3310B981",
+    "#33F59E0B",
+    "#33EF4444",
+    "#338B5CF6",
+    "#33EC4899",
+    "#3314B8A6",
+    "#3394A3B8",
+)
+
+private val WEEKDAY_LABELS = listOf("일", "월", "화", "수", "목", "금", "토")
+
+@Composable
+fun MonthCalendarTab(
+    currentMonth: YearMonth,
+    selectedDate: LocalDate,
+    firstDayOfWeek: Int,
+    showHolidays: Boolean,
+    showLunar: Boolean,
+    calendars: List<CalendarEntity>,
+    events: List<EventEntity>,
+    highlights: List<DayHighlightEntity>,
+    onChangeMonth: (YearMonth) -> Unit,
+    onSelectDate: (LocalDate) -> Unit,
+    onToggleCalendarVisibility: (CalendarEntity) -> Unit,
+    onCreateCalendar: (name: String, color: String, kind: String) -> Unit,
+    onToggleEventComplete: (EventEntity, Boolean) -> Unit,
+    onOpenCreateEvent: (LocalDate) -> Unit,
+    onOpenEditEvent: (EventEntity) -> Unit,
+    onSelectDayHighlight: (String, String) -> Unit,
+    onClearDayHighlight: (DayHighlightEntity) -> Unit,
+) {
+    val context = LocalContext.current
+    var showHighlightDialog by remember { mutableStateOf(false) }
+    var showCreateCalendarDialog by remember { mutableStateOf(false) }
+
+    val cells = remember(currentMonth, firstDayOfWeek) {
+        buildMonthGrid(currentMonth, firstDayOfWeek)
+    }
+    val orderedWeekdays = remember(firstDayOfWeek) {
+        (0..6).map { i ->
+            val dow = (firstDayOfWeek + i) % 7
+            dow to WEEKDAY_LABELS[dow]
+        }
+    }
+
+    val visibleCalendarIds = remember(calendars) {
+        calendars.filter { it.isVisible }.map { it.id }.toSet()
+    }
+    val calendarMap = remember(calendars) { calendars.associateBy { it.id } }
+
+    val filteredEvents = remember(events, visibleCalendarIds, calendars) {
+        if (calendars.isEmpty()) events else events.filter { it.calendarId in visibleCalendarIds }
+    }
+    val occurrencesByDate = remember(filteredEvents, cells) {
+        if (cells.isEmpty()) emptyMap()
+        else expandEventsForRange(filteredEvents, cells.first().date, cells.last().date)
+    }
+    val highlightByDate = remember(highlights, visibleCalendarIds, calendars) {
+        highlights
+            .filter { it.deletedAt == null && (calendars.isEmpty() || it.calendarId in visibleCalendarIds) }
+            .associateBy { it.dateKey }
+    }
+
+    val selectedDateKey = selectedDate.toString()
+    val selectedOccurrences = occurrencesByDate[selectedDateKey].orEmpty()
+    val selectedHoliday = if (showHolidays) getKoreanHoliday(selectedDate) else null
+    val selectedLunar = if (showLunar) getLunarDate(selectedDate) else null
+    val selectedHighlight = highlightByDate[selectedDateKey]
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // 1. 상단 월 네비게이션 바
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { onChangeMonth(currentMonth.minusMonths(1)) }) {
+                    Text("‹", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    text = "${currentMonth.year}년 ${currentMonth.monthValue}월",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                TextButton(onClick = { onChangeMonth(currentMonth.plusMonths(1)) }) {
+                    Text("›", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            OutlinedButton(
+                onClick = {
+                    val today = LocalDate.now()
+                    onChangeMonth(YearMonth.from(today))
+                    onSelectDate(today)
+                }
+            ) {
+                Text("오늘", fontSize = 12.sp)
+            }
+        }
+
+        // 2. 캘린더 필터 칩 바
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            calendars.forEach { cal ->
+                FilterChip(
+                    selected = cal.isVisible,
+                    onClick = { onToggleCalendarVisibility(cal) },
+                    leadingIcon = {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(parseColorHex(cal.color))
+                        )
+                    },
+                    label = { Text(cal.name, fontSize = 12.sp) }
+                )
+            }
+            TextButton(onClick = { showCreateCalendarDialog = true }) {
+                Text("+ 캘린더", fontSize = 12.sp)
+            }
+        }
+
+        // 3. 요일 헤더
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 4.dp)
+        ) {
+            orderedWeekdays.forEach { (dow, label) ->
+                Text(
+                    text = label,
+                    modifier = Modifier.weight(1f),
+                    textAlign = TextAlign.Center,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = when (dow) {
+                        0 -> Color(0xFFEF4444)
+                        6 -> Color(0xFF3B82F6)
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+        }
+
+        // 4. 6x7 월간 달력 그리드
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            for (week in 0 until 6) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    for (col in 0 until 7) {
+                        val cell = cells[week * 7 + col]
+                        val holiday = if (showHolidays) getKoreanHoliday(cell.date) else null
+                        val lunar = if (showLunar) getLunarDate(cell.date) else null
+                        val dayEvents = occurrencesByDate[cell.dateKey].orEmpty()
+                        val hl = highlightByDate[cell.dateKey]
+                        val isSelected = cell.date == selectedDate
+
+                        val isRedDay = cell.dayOfWeek == 0 || holiday != null
+                        val isBlueDay = !isRedDay && cell.dayOfWeek == 6
+
+                        val bgColor = when {
+                            hl != null -> parseColorHex(hl.bgColor, MaterialTheme.colorScheme.surfaceVariant)
+                            cell.isToday -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            else -> Color.Transparent
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(62.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(bgColor)
+                                .then(
+                                    if (isSelected) {
+                                        Modifier.border(
+                                            1.5.dp,
+                                            MaterialTheme.colorScheme.primary,
+                                            RoundedCornerShape(6.dp)
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .alpha(if (cell.isCurrentMonth) 1f else 0.38f)
+                                .clickable { onSelectDate(cell.date) }
+                                .padding(horizontal = 2.dp, vertical = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .then(
+                                        if (cell.isToday) {
+                                            Modifier
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary)
+                                        } else {
+                                            Modifier
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = cell.date.dayOfMonth.toString(),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (cell.isToday || isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = when {
+                                        cell.isToday -> MaterialTheme.colorScheme.onPrimary
+                                        isRedDay -> Color(0xFFEF4444)
+                                        isBlueDay -> Color(0xFF3B82F6)
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                            }
+
+                            if (holiday != null) {
+                                Text(
+                                    text = holiday,
+                                    fontSize = 8.sp,
+                                    color = Color(0xFFEF4444),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    lineHeight = 9.sp
+                                )
+                            } else if (lunar != null) {
+                                Text(
+                                    text = lunar.label,
+                                    fontSize = 8.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    lineHeight = 9.sp
+                                )
+                            }
+
+                            dayEvents.take(2).forEach { occ ->
+                                val calColor = calendarMap[occ.event.calendarId]?.color
+                                val pillColor = parseColorHex(occ.event.colorOverride ?: calColor)
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 1.dp),
+                                    color = pillColor.copy(alpha = 0.22f),
+                                    shape = RoundedCornerShape(3.dp)
+                                ) {
+                                    Text(
+                                        text = occ.event.title,
+                                        fontSize = 8.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        lineHeight = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 2.dp)
+                                    )
+                                }
+                            }
+                            if (dayEvents.size > 2) {
+                                Text(
+                                    text = "+${dayEvents.size - 2}",
+                                    fontSize = 8.sp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    lineHeight = 9.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+
+        // 5. 하단 선택일 일정 패널
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = selectedDate.format(DateTimeFormatter.ofPattern("M월 d일 (E)")),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                val sub = listOfNotNull(
+                    selectedHoliday,
+                    selectedLunar?.let { "음력 ${it.label}" }
+                ).joinToString(" · ")
+                if (sub.isNotEmpty()) {
+                    Text(
+                        text = sub,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selectedHoliday != null) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = { showHighlightDialog = true }) {
+                    Text("배경색", fontSize = 12.sp)
+                }
+                TextButton(onClick = { onOpenCreateEvent(selectedDate) }) {
+                    Text("+ 일정", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        if (selectedOccurrences.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "선택한 날짜에 일정이 없습니다. 우측 상단 '+ 일정'을 눌러 추가해 보세요.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(selectedOccurrences, key = { "${it.event.id}-${it.dateKey}" }) { occ ->
+                    val ev = occ.event
+                    val accentColor = parseColorHex(ev.colorOverride ?: calendarMap[ev.calendarId]?.color)
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenEditEvent(ev) },
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(4.dp)
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(accentColor)
+                            )
+                            Checkbox(
+                                checked = ev.isCompleted,
+                                onCheckedChange = { onToggleEventComplete(ev, it) }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = ev.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textDecoration = if (ev.isCompleted) TextDecoration.LineThrough else null,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = formatDayEventTime(ev),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (!ev.location.isNullOrBlank()) {
+                                    Text(
+                                        text = "📍 ${ev.location} (Google 지도)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.clickable { openGoogleMaps(context, ev.location) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                item { Spacer(modifier = Modifier.height(72.dp)) }
+            }
+        }
+    }
+
+    if (showHighlightDialog) {
+        DayHighlightDialog(
+            dateKey = selectedDateKey,
+            existing = selectedHighlight,
+            onSelectColor = { colorHex ->
+                showHighlightDialog = false
+                onSelectDayHighlight(selectedDateKey, colorHex)
+            },
+            onClear = {
+                showHighlightDialog = false
+                selectedHighlight?.let(onClearDayHighlight)
+            },
+            onDismiss = { showHighlightDialog = false }
+        )
+    }
+
+    if (showCreateCalendarDialog) {
+        CreateCalendarDialog(
+            onCreate = { name, color, kind ->
+                showCreateCalendarDialog = false
+                onCreateCalendar(name, color, kind)
+            },
+            onDismiss = { showCreateCalendarDialog = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DayHighlightDialog(
+    dateKey: String,
+    existing: DayHighlightEntity?,
+    onSelectColor: (String) -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("$dateKey 배경색") },
+        text = {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                HIGHLIGHT_SWATCHES.forEach { hex ->
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(parseColorHex(hex))
+                            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                            .clickable { onSelectColor(hex) }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (existing != null) {
+                TextButton(onClick = onClear) {
+                    Text("배경 지우기", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("닫기") }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CreateCalendarDialog(
+    onCreate: (name: String, color: String, kind: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var kind by remember { mutableStateOf("personal") }
+    var color by remember { mutableStateOf("#4F8EF7") }
+    val colorOptions = listOf("#4F8EF7", "#10B981", "#F59E0B", "#EF4444", "#8B5CF6", "#EC4899")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("새 캘린더 만들기") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("캘린더 이름") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("personal" to "개인", "family" to "가족", "shared" to "공유").forEach { (k, label) ->
+                        FilterChip(
+                            selected = kind == k,
+                            onClick = { kind = k },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    colorOptions.forEach { hex ->
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(parseColorHex(hex))
+                                .then(
+                                    if (color == hex) {
+                                        Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                    } else Modifier
+                                )
+                                .clickable { color = hex }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (name.isNotBlank()) onCreate(name.trim(), color, kind)
+            }) { Text("생성") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("취소") }
+        }
+    )
+}
+
+private fun formatDayEventTime(ev: EventEntity): String {
+    val base = if (ev.isAllDay) {
+        "종일"
+    } else {
+        runCatching {
+            val z = ZoneId.systemDefault()
+            val s = Instant.parse(ev.startAt).atZone(z).toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm"))
+            val e = Instant.parse(ev.endAt).atZone(z).toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm"))
+            "$s ~ $e"
+        }.getOrDefault("시간 일정")
+    }
+    val badges = buildList {
+        if (!ev.rrule.isNullOrBlank()) add("↻ 반복")
+        if (ev.reminderMinutes.isNotEmpty()) add("🔔 알림")
+    }.joinToString(" · ")
+    return if (badges.isNotEmpty()) "$base · $badges" else base
+}

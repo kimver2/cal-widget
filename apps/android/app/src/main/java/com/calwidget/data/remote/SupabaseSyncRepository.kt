@@ -1,22 +1,27 @@
 package com.calwidget.data.remote
 
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import com.calwidget.BuildConfig
 import com.calwidget.data.local.CalDatabase
 import com.calwidget.data.local.CalendarEntity
+import com.calwidget.data.local.DayHighlightEntity
 import com.calwidget.data.local.EventEntity
 import com.google.firebase.messaging.FirebaseMessaging
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.Auth
 import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.auth.handleDeeplinks
 import io.github.jan.supabase.auth.providers.Google
 import io.github.jan.supabase.auth.providers.builtin.Email
+import io.github.jan.supabase.auth.status.SessionStatus
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
 import io.github.jan.supabase.realtime.Realtime
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -34,51 +39,71 @@ data class DeviceTokenPayload(
     @SerialName("device_name") val deviceName: String? = null,
 )
 
-class SupabaseSyncRepository(private val context: Context) {
-    private val db = CalDatabase.getInstance(context)
+@Serializable
+private data class DayHighlightUpsertPayload(
+    @SerialName("calendar_id") val calendarId: String,
+    @SerialName("date_key") val dateKey: String,
+    @SerialName("bg_color") val bgColor: String,
+    @SerialName("updated_by") val updatedBy: String? = null,
+    @SerialName("deleted_at") val deletedAt: String? = null,
+)
+
+class SupabaseSyncRepository(context: Context) {
+    private val appContext = context.applicationContext
+    private val db = CalDatabase.getInstance(appContext)
     private val dao = db.eventDao()
     private val calendarDao = db.calendarDao()
-    private val prefs = context.getSharedPreferences("calwidget_sync", Context.MODE_PRIVATE)
+    private val highlightDao = db.dayHighlightDao()
+    private val prefs = appContext.getSharedPreferences("calwidget_sync", Context.MODE_PRIVATE)
 
-    val client: SupabaseClient? = if (
-        BuildConfig.SUPABASE_URL.isNotBlank() && BuildConfig.SUPABASE_ANON_KEY.isNotBlank()
-    ) {
-        createSupabaseClient(
-            supabaseUrl = BuildConfig.SUPABASE_URL,
-            supabaseKey = BuildConfig.SUPABASE_ANON_KEY
-        ) {
-            install(Auth)
-            install(Postgrest)
-            install(Realtime)
-        }
-    } else {
-        null
-    }
+    val client: SupabaseClient? = getOrCreateClient()
+
+    val sessionStatus: StateFlow<SessionStatus>?
+        get() = client?.auth?.sessionStatus
 
     fun currentUserId(): String? = client?.auth?.currentUserOrNull()?.id
 
-    suspend fun signInWithEmail(email: String, password: String) {
-        client?.auth?.signInWith(Email) {
-            this.email = email
-            this.password = password
+    fun currentUserEmail(): String? = client?.auth?.currentUserOrNull()?.email
+
+    fun handleDeeplinks(intent: Intent) {
+        client?.handleDeeplinks(intent)
+    }
+
+    suspend fun signInWithEmail(email: String, password: String): Result<Unit> {
+        val c = client ?: return Result.failure(IllegalStateException("Supabase 환경 변수가 설정되지 않았습니다."))
+        return runCatching {
+            c.auth.signInWith(Email) {
+                this.email = email
+                this.password = password
+            }
+            Unit
         }
     }
 
-    suspend fun signUpWithEmail(email: String, password: String) {
-        client?.auth?.signUpWith(Email) {
-            this.email = email
-            this.password = password
+    suspend fun signUpWithEmail(email: String, password: String): Result<Unit> {
+        val c = client ?: return Result.failure(IllegalStateException("Supabase 환경 변수가 설정되지 않았습니다."))
+        return runCatching {
+            c.auth.signUpWith(Email) {
+                this.email = email
+                this.password = password
+            }
+            Unit
         }
     }
 
-    suspend fun signInWithGoogle() {
-        client?.auth?.signInWith(Google)
+    suspend fun signInWithGoogle(): Result<Unit> {
+        val c = client ?: return Result.failure(IllegalStateException("Supabase 환경 변수가 설정되지 않았습니다."))
+        return runCatching {
+            c.auth.signInWith(Google)
+            Unit
+        }
     }
 
     suspend fun signOut() {
         runCatching { client?.auth?.signOut() }
         dao.clearAll()
         calendarDao.clearAll()
+        highlightDao.clearAll()
     }
 
     suspend fun registerFcmToken(fcmToken: String, deviceName: String?) {
@@ -183,13 +208,22 @@ class SupabaseSyncRepository(private val context: Context) {
         val lastUpdated = dao.getLastUpdatedAt()
         val remoteEvents = c.postgrest["events"].select {
             if (lastUpdated != null) {
-                filter {
-                    gt("updated_at", lastUpdated)
-                }
+                filter { gt("updated_at", lastUpdated) }
             }
         }.decodeList<EventEntity>()
-
         dao.mergeDeltaLww(remoteEvents)
+
+        val lastHlUpdated = highlightDao.getLastUpdatedAt()
+        val remoteHighlights = runCatching {
+            c.postgrest["calendar_day_highlights"].select {
+                if (lastHlUpdated != null) {
+                    filter { gt("updated_at", lastHlUpdated) }
+                }
+            }.decodeList<DayHighlightEntity>()
+        }.getOrDefault(emptyList())
+        if (remoteHighlights.isNotEmpty()) {
+            highlightDao.mergeDeltaLww(remoteHighlights)
+        }
     }
 
     suspend fun upsertLocalAndPush(event: EventEntity) {
@@ -225,6 +259,30 @@ class SupabaseSyncRepository(private val context: Context) {
         upsertLocalAndPush(deleted)
     }
 
+    suspend fun createCalendar(name: String, color: String, kind: String): CalendarEntity {
+        val nowIso = Instant.now().toString()
+        val uid = currentUserId() ?: "local"
+        val existing = calendarDao.getActiveCalendarsSnapshot()
+        val cal = CalendarEntity(
+            id = UUID.randomUUID().toString(),
+            userId = uid,
+            name = name.trim(),
+            color = color,
+            kind = kind,
+            isDefault = existing.isEmpty(),
+            isVisible = true,
+            sortOrder = existing.size,
+            createdAt = nowIso,
+            updatedAt = nowIso,
+        )
+        calendarDao.upsert(cal)
+        val c = client
+        if (c != null && currentUserId() != null) {
+            runCatching { c.postgrest["calendars"].upsert(cal) }
+        }
+        return cal
+    }
+
     suspend fun toggleCalendarVisibility(calendar: CalendarEntity) {
         val updated = calendar.copy(
             isVisible = !calendar.isVisible,
@@ -239,16 +297,111 @@ class SupabaseSyncRepository(private val context: Context) {
         }
     }
 
+    suspend fun upsertDayHighlight(calendarId: String, dateKey: String, bgColor: String) {
+        val existing = highlightDao.getByCalendarAndDate(calendarId, dateKey)
+        val nowIso = Instant.now().toString()
+        val uid = currentUserId() ?: "local"
+        val entity = DayHighlightEntity(
+            id = existing?.id ?: UUID.randomUUID().toString(),
+            calendarId = calendarId,
+            dateKey = dateKey,
+            bgColor = bgColor,
+            updatedBy = uid,
+            createdAt = existing?.createdAt ?: nowIso,
+            updatedAt = nowIso,
+            deletedAt = null,
+        )
+        highlightDao.upsert(entity)
+        val c = client ?: return
+        if (currentUserId() == null) return
+        runCatching {
+            c.postgrest["calendar_day_highlights"].upsert(
+                DayHighlightUpsertPayload(
+                    calendarId = calendarId,
+                    dateKey = dateKey,
+                    bgColor = bgColor,
+                    updatedBy = uid,
+                    deletedAt = null,
+                )
+            ) {
+                onConflict = "calendar_id,date_key"
+            }
+        }
+    }
+
+    suspend fun clearDayHighlight(highlight: DayHighlightEntity) {
+        val nowIso = Instant.now().toString()
+        val uid = currentUserId() ?: highlight.updatedBy
+        val deleted = highlight.copy(
+            updatedBy = uid,
+            updatedAt = nowIso,
+            deletedAt = nowIso,
+        )
+        highlightDao.upsert(deleted)
+        val c = client ?: return
+        if (currentUserId() == null) return
+        runCatching {
+            c.postgrest["calendar_day_highlights"].upsert(
+                DayHighlightUpsertPayload(
+                    calendarId = highlight.calendarId,
+                    dateKey = highlight.dateKey,
+                    bgColor = highlight.bgColor,
+                    updatedBy = uid,
+                    deletedAt = nowIso,
+                )
+            ) {
+                onConflict = "calendar_id,date_key"
+            }
+        }
+    }
+
     suspend fun acceptCalendarInvitation(token: String): Result<String> {
         val c = client ?: return Result.failure(IllegalStateException("Supabase 환경 변수가 설정되지 않았습니다."))
+        val cleanToken = extractInviteToken(token)
+            ?: return Result.failure(IllegalArgumentException("유효한 초대 토큰이나 링크를 입력해 주세요."))
         return runCatching {
             c.auth.awaitInitialization()
             val result = c.postgrest.rpc(
                 "accept_calendar_invitation",
-                buildJsonObject { put("p_token", token.trim()) }
+                buildJsonObject { put("p_token", cleanToken) }
             ).decodeAs<String>()
             syncDelta()
             result
+        }
+    }
+
+    private fun extractInviteToken(input: String): String? {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            return runCatching {
+                android.net.Uri.parse(trimmed).getQueryParameter("invite")?.trim()?.ifEmpty { null }
+            }.getOrNull()
+        }
+        return trimmed
+    }
+
+    companion object {
+        @Volatile
+        private var cachedClient: SupabaseClient? = null
+
+        private fun getOrCreateClient(): SupabaseClient? {
+            if (BuildConfig.SUPABASE_URL.isBlank() || BuildConfig.SUPABASE_ANON_KEY.isBlank()) {
+                return null
+            }
+            return cachedClient ?: synchronized(this) {
+                cachedClient ?: createSupabaseClient(
+                    supabaseUrl = BuildConfig.SUPABASE_URL,
+                    supabaseKey = BuildConfig.SUPABASE_ANON_KEY
+                ) {
+                    install(Auth) {
+                        scheme = "com.calwidget"
+                        host = "login-callback"
+                    }
+                    install(Postgrest)
+                    install(Realtime)
+                }.also { cachedClient = it }
+            }
         }
     }
 }

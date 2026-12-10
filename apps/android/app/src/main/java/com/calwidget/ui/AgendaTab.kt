@@ -1,0 +1,156 @@
+package com.calwidget.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import com.calwidget.data.local.CalendarEntity
+import com.calwidget.data.local.EventEntity
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+@Composable
+fun AgendaTab(
+    calendars: List<CalendarEntity>,
+    events: List<EventEntity>,
+    onToggleComplete: (EventEntity, Boolean) -> Unit,
+    onOpenEditEvent: (EventEntity) -> Unit,
+) {
+    val context = LocalContext.current
+    var searchQuery by remember { mutableStateOf("") }
+    val visibleCalendarIds = remember(calendars) {
+        calendars.filter { it.isVisible }.map { it.id }.toSet()
+    }
+    val calendarMap = remember(calendars) { calendars.associateBy { it.id } }
+
+    val filtered = remember(events, visibleCalendarIds, calendars, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        events.filter { ev ->
+            val calOk = calendars.isEmpty() || ev.calendarId in visibleCalendarIds
+            val queryOk = q.isEmpty() ||
+                ev.title.lowercase().contains(q) ||
+                ev.description.lowercase().contains(q) ||
+                (ev.location?.lowercase()?.contains(q) == true)
+            calOk && queryOk
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            label = { Text("일정 제목·메모·장소 검색") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (filtered.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = if (searchQuery.isBlank()) "등록된 일정이 없습니다." else "검색 결과가 없습니다.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(filtered, key = { it.id }) { ev ->
+                    val accentColor = parseColorHex(ev.colorOverride ?: calendarMap[ev.calendarId]?.color)
+                    val calName = calendarMap[ev.calendarId]?.name ?: "내 일정"
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenEditEvent(ev) }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(4.dp)
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(accentColor)
+                            )
+                            Checkbox(
+                                checked = ev.isCompleted,
+                                onCheckedChange = { onToggleComplete(ev, it) }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = ev.title,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    textDecoration = if (ev.isCompleted) TextDecoration.LineThrough else null
+                                )
+                                Text(
+                                    text = "${formatAgendaDate(ev)} · $calName",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (!ev.location.isNullOrBlank()) {
+                                    Text(
+                                        text = "📍 ${ev.location} (지도 열기)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.clickable { openGoogleMaps(context, ev.location) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                item { Spacer(modifier = Modifier.height(72.dp)) }
+            }
+        }
+    }
+}
+
+private fun formatAgendaDate(ev: EventEntity): String {
+    if (ev.isAllDay) return "${ev.startAt.take(10)} (종일)"
+    return runCatching {
+        Instant.parse(ev.startAt)
+            .atZone(ZoneId.systemDefault())
+            .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+    }.getOrDefault(ev.startAt.take(10))
+}

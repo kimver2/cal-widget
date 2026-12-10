@@ -3,22 +3,32 @@ package com.calwidget.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.calwidget.data.local.CalendarEntity
@@ -35,6 +46,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
@@ -45,10 +57,28 @@ private val REMINDER_PRESETS = listOf(
     60 to "1시간 전",
 )
 
-@OptIn(ExperimentalLayoutApi::class)
+private val RRULE_PRESETS = listOf(
+    "" to "반복 안 함",
+    "FREQ=DAILY" to "매일",
+    "FREQ=WEEKLY" to "매주",
+    "FREQ=MONTHLY" to "매월",
+    "FREQ=YEARLY" to "매년",
+)
+
+private val COLOR_PRESETS = listOf(
+    "#4F8EF7",
+    "#10B981",
+    "#F59E0B",
+    "#EF4444",
+    "#8B5CF6",
+    "#EC4899",
+)
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun EventEditorDialog(
     initialEvent: EventEntity?,
+    initialDate: LocalDate = LocalDate.now(),
     calendars: List<CalendarEntity>,
     defaultCalendarId: String,
     userId: String?,
@@ -64,18 +94,19 @@ fun EventEditorDialog(
     }
     var title by remember { mutableStateOf(initialEvent?.title ?: "") }
     var isAllDay by remember { mutableStateOf(initialEvent?.isAllDay ?: true) }
-    var startDateText by remember {
+    var startDate by remember {
         mutableStateOf(
-            initialEvent?.let { extractDateText(it.startAt, it.isAllDay) }
-                ?: LocalDate.now().toString()
+            initialEvent?.let { extractLocalDate(it.startAt, it.isAllDay) } ?: initialDate
         )
     }
-    var endDateText by remember {
+    var endDate by remember {
         mutableStateOf(
-            initialEvent?.let { extractDateText(it.endAt, it.isAllDay) }
-                ?: LocalDate.now().toString()
+            initialEvent?.let { extractLocalDate(it.endAt, it.isAllDay) } ?: initialDate
         )
     }
+    var showStartDatePicker by remember { mutableStateOf(false) }
+    var showEndDatePicker by remember { mutableStateOf(false) }
+
     var startTimeText by remember {
         mutableStateOf(
             initialEvent?.takeIf { !it.isAllDay }?.let { extractTimeText(it.startAt) } ?: "09:00"
@@ -86,6 +117,8 @@ fun EventEditorDialog(
             initialEvent?.takeIf { !it.isAllDay }?.let { extractTimeText(it.endAt) } ?: "10:00"
         )
     }
+    var rrule by remember { mutableStateOf(initialEvent?.rrule ?: "") }
+    var colorOverride by remember { mutableStateOf(initialEvent?.colorOverride) }
     var locationText by remember {
         mutableStateOf(
             listOfNotNull(initialEvent?.location, initialEvent?.locationAddress)
@@ -143,20 +176,18 @@ fun EventEditorDialog(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = startDateText,
-                        onValueChange = { startDateText = it },
-                        label = { Text("시작일 (YYYY-MM-DD)") },
-                        singleLine = true,
+                    OutlinedButton(
+                        onClick = { showStartDatePicker = true },
                         modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = endDateText,
-                        onValueChange = { endDateText = it },
-                        label = { Text("종료일 (YYYY-MM-DD)") },
-                        singleLine = true,
+                    ) {
+                        Text("시작: $startDate")
+                    }
+                    OutlinedButton(
+                        onClick = { showEndDatePicker = true },
                         modifier = Modifier.weight(1f)
-                    )
+                    ) {
+                        Text("종료: $endDate")
+                    }
                 }
 
                 if (!isAllDay) {
@@ -174,6 +205,22 @@ fun EventEditorDialog(
                             label = { Text("종료 시각 (HH:mm)") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                Text("반복", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RRULE_PRESETS.forEach { (ruleValue, label) ->
+                        val isSelected = if (ruleValue.isEmpty()) {
+                            rrule.isBlank()
+                        } else {
+                            rrule.startsWith(ruleValue, ignoreCase = true)
+                        }
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { rrule = ruleValue },
+                            label = { Text(label) }
                         )
                     }
                 }
@@ -213,6 +260,34 @@ fun EventEditorDialog(
                     }
                 }
 
+                Text("색상", style = MaterialTheme.typography.labelMedium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = colorOverride == null,
+                        onClick = { colorOverride = null },
+                        label = { Text("기본") }
+                    )
+                    COLOR_PRESETS.forEach { hex ->
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(parseColorHex(hex))
+                                .then(
+                                    if (colorOverride == hex) {
+                                        Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .clickable { colorOverride = hex }
+                        )
+                    }
+                }
+
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it },
@@ -240,10 +315,8 @@ fun EventEditorDialog(
                         return@TextButton
                     }
 
-                    val parsedStartDate = runCatching { LocalDate.parse(startDateText.trim()) }.getOrNull()
-                    val parsedEndDate = runCatching { LocalDate.parse(endDateText.trim()) }.getOrNull()
-                    if (parsedStartDate == null || parsedEndDate == null || parsedEndDate.isBefore(parsedStartDate)) {
-                        errorMessage = "날짜 형식이 올바르지 않거나 종료일이 시작일보다 빠릅니다."
+                    if (endDate.isBefore(startDate)) {
+                        errorMessage = "종료일은 시작일과 같거나 이후여야 합니다."
                         return@TextButton
                     }
 
@@ -251,8 +324,8 @@ fun EventEditorDialog(
                     val endIso: String
                     val tz: String
                     if (isAllDay) {
-                        startIso = "${parsedStartDate}T00:00:00.000Z"
-                        endIso = "${parsedEndDate}T23:59:59.999Z"
+                        startIso = "${startDate}T00:00:00.000Z"
+                        endIso = "${endDate}T23:59:59.999Z"
                         tz = "UTC"
                     } else {
                         val sTime = runCatching { LocalTime.parse(startTimeText.trim()) }.getOrNull()
@@ -262,8 +335,8 @@ fun EventEditorDialog(
                             return@TextButton
                         }
                         val zone = ZoneId.systemDefault()
-                        val sInst = LocalDateTime.of(parsedStartDate, sTime).atZone(zone).toInstant()
-                        val eInst = LocalDateTime.of(parsedEndDate, eTime).atZone(zone).toInstant()
+                        val sInst = LocalDateTime.of(startDate, sTime).atZone(zone).toInstant()
+                        val eInst = LocalDateTime.of(endDate, eTime).atZone(zone).toInstant()
                         if (eInst.isBefore(sInst)) {
                             errorMessage = "종료 시각은 시작 시각 이후여야 합니다."
                             return@TextButton
@@ -275,6 +348,7 @@ fun EventEditorDialog(
 
                     val nowIso = Instant.now().toString()
                     val cleanLocation = locationText.trim().ifEmpty { null }
+                    val cleanRRule = rrule.trim().ifEmpty { null }
                     val uid = userId ?: initialEvent?.userId ?: "local"
 
                     val savedEntity = if (initialEvent != null) {
@@ -286,11 +360,13 @@ fun EventEditorDialog(
                             locationLat = null,
                             locationLng = null,
                             locationUrl = null,
+                            colorOverride = colorOverride,
                             startAt = startIso,
                             endAt = endIso,
                             isAllDay = isAllDay,
                             timezone = tz,
                             reminderMinutes = reminderMinutes,
+                            rrule = cleanRRule,
                             updatedBy = uid,
                             version = initialEvent.version + 1,
                             updatedAt = nowIso,
@@ -303,11 +379,13 @@ fun EventEditorDialog(
                             title = cleanTitle,
                             description = description.trim(),
                             location = cleanLocation,
+                            colorOverride = colorOverride,
                             startAt = startIso,
                             endAt = endIso,
                             isAllDay = isAllDay,
                             timezone = tz,
                             reminderMinutes = reminderMinutes,
+                            rrule = cleanRRule,
                             createdBy = uid,
                             updatedBy = uid,
                             createdAt = nowIso,
@@ -326,6 +404,53 @@ fun EventEditorDialog(
             }
         }
     )
+
+    if (showStartDatePicker) {
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = startDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { showStartDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { millis ->
+                        val picked = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                        startDate = picked
+                        if (endDate.isBefore(picked)) endDate = picked
+                    }
+                    showStartDatePicker = false
+                }) { Text("확인") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStartDatePicker = false }) { Text("취소") }
+            }
+        ) {
+            DatePicker(state = state)
+        }
+    }
+
+    if (showEndDatePicker) {
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = endDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { showEndDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { millis ->
+                        val picked = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                        endDate = if (picked.isBefore(startDate)) startDate else picked
+                    }
+                    showEndDatePicker = false
+                }) { Text("확인") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEndDatePicker = false }) { Text("취소") }
+            }
+        ) {
+            DatePicker(state = state)
+        }
+    }
 }
 
 fun openGoogleMaps(context: Context, query: String) {
@@ -336,11 +461,15 @@ fun openGoogleMaps(context: Context, query: String) {
     runCatching { context.startActivity(intent) }
 }
 
-private fun extractDateText(iso: String, isAllDay: Boolean): String {
-    if (isAllDay) return iso.take(10)
+private fun extractLocalDate(iso: String, isAllDay: Boolean): LocalDate {
+    if (isAllDay) {
+        return runCatching { LocalDate.parse(iso.take(10)) }.getOrDefault(LocalDate.now())
+    }
     return runCatching {
-        Instant.parse(iso).atZone(ZoneId.systemDefault()).toLocalDate().toString()
-    }.getOrDefault(iso.take(10))
+        Instant.parse(iso).atZone(ZoneId.systemDefault()).toLocalDate()
+    }.getOrElse {
+        runCatching { LocalDate.parse(iso.take(10)) }.getOrDefault(LocalDate.now())
+    }
 }
 
 private fun extractTimeText(iso: String): String {
