@@ -4,6 +4,7 @@ dist/
 build/
 target/
 .gradle/
+supabase/.temp/
 *.iml
 local.properties
 
