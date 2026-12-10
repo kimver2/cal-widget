@@ -3,9 +3,13 @@ package com.calwidget.widget
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.LocalContext
@@ -18,6 +22,7 @@ import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
+import androidx.glance.currentState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -28,6 +33,7 @@ import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.width
+import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
@@ -46,63 +52,79 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
+val BABY_WIDGET_REV_KEY = longPreferencesKey("baby_widget_rev")
+
 class BabyCareGlanceWidget : GlanceAppWidget() {
 
     override val sizeMode: SizeMode = SizeMode.Exact
+    override val stateDefinition = PreferencesGlanceStateDefinition
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val db = CalDatabase.getInstance(context)
-        val profile = runCatching {
-            db.babyProfileDao().getActiveProfilesSnapshot().firstOrNull()
-        }.getOrNull()
-        val logs = runCatching {
+        val initialProfiles = runCatching {
+            db.babyProfileDao().getActiveProfilesSnapshot()
+        }.getOrDefault(emptyList())
+        val initialLogs = runCatching {
             db.babyLogDao().getActiveLogsSnapshot(limit = 80)
         }.getOrDefault(emptyList())
 
-        val today = LocalDate.now()
-        val zone = ZoneId.systemDefault()
-        val babyName = profile?.name?.takeIf { it.isNotBlank() } ?: "신유하"
-        val birthDate = runCatching {
-            profile?.birthDate?.take(10)?.let { LocalDate.parse(it) }
-        }.getOrNull() ?: LocalDate.of(2026, 2, 11)
-
-        val daysOld = (ChronoUnit.DAYS.between(birthDate, today) + 1L).coerceAtLeast(1L)
-        val monthsOld = ((daysOld - 1L).toDouble() / 30.4375).toInt().coerceAtLeast(0)
-
-        val todayLogs = logs.filter { log ->
-            log.deletedAt == null && runCatching {
-                Instant.parse(log.startedAt).atZone(zone).toLocalDate() == today
-            }.getOrDefault(false)
-        }
-
-        val totalFeedMl = todayLogs.filter { it.category == "feed" }.sumOf { it.amountMl ?: 0 }
-        val feedCount = todayLogs.count { it.category == "feed" }
-        val totalSleepMins = todayLogs.filter { it.category == "sleep" && it.endedAt != null }.sumOf { log ->
-            runCatching {
-                Duration.between(Instant.parse(log.startedAt), Instant.parse(log.endedAt)).toMinutes().coerceAtLeast(0L)
-            }.getOrDefault(0L)
-        }
-        val peeCount = todayLogs.count {
-            it.category == "diaper" && (it.diaperKind == "pee" || it.diaperKind == "both")
-        }
-        val poopCount = todayLogs.count {
-            it.category == "diaper" && (it.diaperKind == "poop" || it.diaperKind == "both")
-        }
-
-        val activeSleep = logs.firstOrNull { it.deletedAt == null && it.category == "sleep" && it.endedAt == null }
-        val latestFeed = logs.firstOrNull { it.deletedAt == null && (it.category == "feed" || it.category == "food") }
-        val latestSleep = logs.firstOrNull { it.deletedAt == null && it.category == "sleep" }
-
-        val reminderSettings = BabyReminderScheduler.getSettings(context)
-        val predictions = BabyCareAnalytics.computePredictions(
-            logs = logs,
-            birthDateStr = profile?.birthDate ?: "2026-02-11",
-            customFeedIntervalMins = reminderSettings.feedIntervalMins,
-            customWakeWindowMins = reminderSettings.wakeWindowMins,
-        )
-        val statusLine = buildBabyStatusLine(latestFeed, activeSleep, latestSleep, predictions, zone)
-
         provideContent {
+            val prefs = currentState<Preferences>()
+            @Suppress("UNUSED_VARIABLE")
+            val rev = prefs[BABY_WIDGET_REV_KEY] ?: 0L
+
+            val profiles by db.babyProfileDao().observeActiveProfiles().collectAsState(initial = initialProfiles)
+            val logs by db.babyLogDao().observeActiveLogs().collectAsState(initial = initialLogs)
+            val profile = profiles.firstOrNull()
+
+            val today = LocalDate.now()
+            val zone = ZoneId.systemDefault()
+            val babyName = profile?.name?.takeIf { it.isNotBlank() } ?: "신유하"
+            val birthDate = runCatching {
+                profile?.birthDate?.take(10)?.let { LocalDate.parse(it) }
+            }.getOrNull() ?: LocalDate.of(2026, 2, 11)
+
+            val daysOld = (ChronoUnit.DAYS.between(birthDate, today) + 1L).coerceAtLeast(1L)
+            val monthsOld = ((daysOld - 1L).toDouble() / 30.4375).toInt().coerceAtLeast(0)
+
+            val todayLogs = logs.filter { log ->
+                log.deletedAt == null && runCatching {
+                    Instant.parse(log.startedAt).atZone(zone).toLocalDate() == today
+                }.getOrDefault(false)
+            }
+
+            val totalFeedMl = todayLogs.filter { it.category == "feed" }.sumOf { it.amountMl ?: 0 }
+            val feedCount = todayLogs.count { it.category == "feed" }
+            val totalSleepMins = todayLogs.filter { it.category == "sleep" && it.endedAt != null }.sumOf { log ->
+                runCatching {
+                    Duration.between(Instant.parse(log.startedAt), Instant.parse(log.endedAt)).toMinutes().coerceAtLeast(0L)
+                }.getOrDefault(0L)
+            }
+            val peeCount = todayLogs.count {
+                it.category == "diaper" && (it.diaperKind == "pee" || it.diaperKind == "both")
+            }
+            val poopCount = todayLogs.count {
+                it.category == "diaper" && (it.diaperKind == "poop" || it.diaperKind == "both")
+            }
+
+            val activeSleep = logs.firstOrNull { it.deletedAt == null && it.category == "sleep" && it.endedAt == null }
+            val activeSleepMins = activeSleep?.let {
+                runCatching {
+                    Duration.between(Instant.parse(it.startedAt), Instant.now()).toMinutes().coerceAtLeast(0L)
+                }.getOrDefault(0L)
+            } ?: 0L
+            val latestFeed = logs.firstOrNull { it.deletedAt == null && (it.category == "feed" || it.category == "food") }
+            val latestSleep = logs.firstOrNull { it.deletedAt == null && it.category == "sleep" }
+
+            val reminderSettings = BabyReminderScheduler.getSettings(context)
+            val predictions = BabyCareAnalytics.computePredictions(
+                logs = logs,
+                birthDateStr = profile?.birthDate ?: "2026-02-11",
+                customFeedIntervalMins = reminderSettings.feedIntervalMins,
+                customWakeWindowMins = reminderSettings.wakeWindowMins,
+            )
+            val statusLine = buildBabyStatusLine(latestFeed, activeSleep, latestSleep, predictions, zone)
+
             BabyWidgetContent(
                 babyName = babyName,
                 monthsOld = monthsOld,
@@ -113,6 +135,7 @@ class BabyCareGlanceWidget : GlanceAppWidget() {
                 peeCount = peeCount,
                 poopCount = poopCount,
                 isSleeping = activeSleep != null,
+                activeSleepMins = activeSleepMins,
                 statusLine = statusLine,
             )
         }
@@ -130,6 +153,7 @@ private fun BabyWidgetContent(
     peeCount: Int,
     poopCount: Int,
     isSleeping: Boolean,
+    activeSleepMins: Long,
     statusLine: String,
 ) {
     val context = LocalContext.current
@@ -144,11 +168,16 @@ private fun BabyWidgetContent(
         "생후 D+${daysOld}일"
     }
     val sleepSummary = if (isSleeping) {
-        "수면 중"
+        "🌙 수면중"
     } else {
         val h = totalSleepMins / 60
         val m = totalSleepMins % 60
         if (h > 0) "${h}h ${m}m" else "${m}m"
+    }
+    val sleepSub = if (isSleeping) {
+        if (activeSleepMins > 0L) "${activeSleepMins}분째" else "진행 중"
+    } else {
+        "오늘 누적"
     }
 
     Column(
@@ -224,10 +253,10 @@ private fun BabyWidgetContent(
             Spacer(modifier = GlanceModifier.width(5.dp))
             BabySummaryTile(
                 modifier = GlanceModifier.defaultWeight(),
-                bgColor = Color(0xFF26235C),
+                bgColor = if (isSleeping) Color(0xFF4338CA) else Color(0xFF26235C),
                 label = "수면",
                 value = sleepSummary,
-                sub = if (isSleeping) "진행 중" else "오늘 누적",
+                sub = sleepSub,
             )
             Spacer(modifier = GlanceModifier.width(5.dp))
             BabySummaryTile(
@@ -286,8 +315,8 @@ private fun BabyWidgetContent(
             Spacer(modifier = GlanceModifier.width(4.dp))
             BabyActionChip(
                 modifier = GlanceModifier.defaultWeight(),
-                bgColor = if (isSleeping) Color(0xFF2563EB) else Color(0xFF4F46E5),
-                label = if (isSleeping) "깸" else "잠듦",
+                bgColor = if (isSleeping) Color(0xFFF97316) else Color(0xFF4F46E5),
+                label = if (isSleeping) "☀️ 깸" else "잠듦",
                 onClick = actionRunCallback<ToggleSleepWidgetAction>(),
             )
             Spacer(modifier = GlanceModifier.width(4.dp))

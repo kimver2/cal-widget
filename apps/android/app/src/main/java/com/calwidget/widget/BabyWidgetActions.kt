@@ -4,13 +4,25 @@ import android.content.Context
 import androidx.glance.GlanceId
 import androidx.glance.action.ActionParameters
 import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.appwidget.updateAll
+import androidx.glance.state.PreferencesGlanceStateDefinition
 import com.calwidget.data.local.CalDatabase
 import com.calwidget.data.remote.SupabaseSyncRepository
 import com.calwidget.sync.SyncWorker
 
 val FeedMlParamKey = ActionParameters.Key<Int>("feed_ml")
 val DiaperKindParamKey = ActionParameters.Key<String>("diaper_kind")
+
+private suspend fun refreshBabyWidgetNow(appContext: Context, glanceId: GlanceId) {
+    updateAppWidgetState(appContext, PreferencesGlanceStateDefinition, glanceId) { prefs ->
+        prefs.toMutablePreferences().apply {
+            this[BABY_WIDGET_REV_KEY] = System.currentTimeMillis()
+        }
+    }
+    BabyCareGlanceWidget().update(appContext, glanceId)
+    BabyCareGlanceWidget().updateAll(appContext)
+}
 
 class QuickFeedWidgetAction : ActionCallback {
     override suspend fun onAction(
@@ -23,13 +35,15 @@ class QuickFeedWidgetAction : ActionCallback {
         val repo = SupabaseSyncRepository(appContext)
         repo.ensureDefaultBabyProfile()
         val profile = CalDatabase.getInstance(appContext).babyProfileDao().getActiveProfilesSnapshot().firstOrNull()
-        repo.addBabyLog(
+        val saved = repo.addBabyLog(
             category = "feed",
             babyId = profile?.id,
             amountMl = ml,
+            syncRemote = false,
         )
+        refreshBabyWidgetNow(appContext, glanceId)
+        repo.pushBabyLogRemote(saved)
         SyncWorker.enqueueImmediate(appContext)
-        BabyCareGlanceWidget().updateAll(appContext)
         CalGlanceWidget().updateAll(appContext)
     }
 }
@@ -47,16 +61,18 @@ class ToggleSleepWidgetAction : ActionCallback {
         val profile = db.babyProfileDao().getActiveProfilesSnapshot().firstOrNull()
         val activeSleep = db.babyLogDao().getActiveLogsSnapshot(limit = 40)
             .firstOrNull { it.deletedAt == null && it.category == "sleep" && it.endedAt == null }
-        if (activeSleep != null) {
-            repo.endActiveSleep(activeSleep)
+        val saved = if (activeSleep != null) {
+            repo.endActiveSleep(activeSleep, syncRemote = false)
         } else {
             repo.addBabyLog(
                 category = "sleep",
                 babyId = profile?.id,
+                syncRemote = false,
             )
         }
+        refreshBabyWidgetNow(appContext, glanceId)
+        repo.pushBabyLogRemote(saved)
         SyncWorker.enqueueImmediate(appContext)
-        BabyCareGlanceWidget().updateAll(appContext)
         CalGlanceWidget().updateAll(appContext)
     }
 }
@@ -72,13 +88,15 @@ class QuickDiaperWidgetAction : ActionCallback {
         val repo = SupabaseSyncRepository(appContext)
         repo.ensureDefaultBabyProfile()
         val profile = CalDatabase.getInstance(appContext).babyProfileDao().getActiveProfilesSnapshot().firstOrNull()
-        repo.addBabyLog(
+        val saved = repo.addBabyLog(
             category = "diaper",
             babyId = profile?.id,
             diaperKind = kind,
+            syncRemote = false,
         )
+        refreshBabyWidgetNow(appContext, glanceId)
+        repo.pushBabyLogRemote(saved)
         SyncWorker.enqueueImmediate(appContext)
-        BabyCareGlanceWidget().updateAll(appContext)
         CalGlanceWidget().updateAll(appContext)
     }
 }
@@ -90,7 +108,7 @@ class RefreshBabyWidgetAction : ActionCallback {
         parameters: ActionParameters,
     ) {
         val appContext = context.applicationContext
+        refreshBabyWidgetNow(appContext, glanceId)
         SyncWorker.enqueueImmediate(appContext)
-        BabyCareGlanceWidget().updateAll(appContext)
     }
 }

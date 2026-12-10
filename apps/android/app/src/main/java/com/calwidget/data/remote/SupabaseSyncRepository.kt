@@ -679,6 +679,7 @@ class SupabaseSyncRepository(context: Context) {
         allergyReaction: String? = null,
         photoStoragePath: String? = null,
         memo: String = "",
+        syncRemote: Boolean = true,
     ): BabyLogEntity {
         val nowIso = Instant.now().toString()
         val uid = currentUserId()
@@ -707,23 +708,29 @@ class SupabaseSyncRepository(context: Context) {
             deletedAt = null,
         )
         babyLogDao.upsert(entity)
-        val c = client
-        if (c != null && uid != null) {
-            runCatching { c.postgrest["baby_logs"].upsert(entity) }
+        if (syncRemote) {
+            pushBabyLogRemote(entity)
         }
         return entity
     }
 
-    suspend fun endActiveSleep(log: BabyLogEntity): BabyLogEntity {
+    suspend fun pushBabyLogRemote(entity: BabyLogEntity) {
+        val c = client
+        val uid = currentUserId()
+        if (c != null && uid != null) {
+            runCatching { c.postgrest["baby_logs"].upsert(entity) }
+        }
+    }
+
+    suspend fun endActiveSleep(log: BabyLogEntity, syncRemote: Boolean = true): BabyLogEntity {
         val nowIso = Instant.now().toString()
         val updated = log.copy(
             endedAt = nowIso,
             updatedAt = nowIso,
         )
         babyLogDao.upsert(updated)
-        val c = client
-        if (c != null && currentUserId() != null) {
-            runCatching { c.postgrest["baby_logs"].upsert(updated) }
+        if (syncRemote) {
+            pushBabyLogRemote(updated)
         }
         return updated
     }
