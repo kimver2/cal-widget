@@ -80,10 +80,15 @@ mod imp {
     }
 
     pub fn check_for_update() -> Result<UpdateCheckResult, String> {
-        let ps_cmd = format!(
-            "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; (Invoke-WebRequest -UseBasicParsing -TimeoutSec 12 -Uri '{}').Content",
-            MANIFEST_URL
-        );
+        let ps_cmd = r#"
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$wc = New-Object System.Net.WebClient
+$wc.Encoding = [System.Text.Encoding]::UTF8
+$wc.Headers.Add('User-Agent', 'CalWidget-Updater')
+$wc.DownloadString($env:CALWIDGET_MANIFEST_URL)
+"#;
 
         let output = Command::new("powershell.exe")
             .args([
@@ -92,19 +97,27 @@ mod imp {
                 "-WindowStyle",
                 "Hidden",
                 "-Command",
-                &ps_cmd,
+                ps_cmd,
             ])
+            .env("CALWIDGET_MANIFEST_URL", MANIFEST_URL)
             .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map_err(|e| format!("업데이트 확인 실행 실패: {}", e))?;
 
         if !output.status.success() {
-            return Err("업데이트 서버에 연결하지 못했습니다.".to_string());
+            let err_text = String::from_utf8_lossy(&output.stderr);
+            let brief: String = err_text.trim().chars().take(160).collect();
+            return Err(if brief.is_empty() {
+                "업데이트 서버에 연결하지 못했습니다.".to_string()
+            } else {
+                format!("업데이트 서버 연결 실패: {}", brief)
+            });
         }
 
-        let body = String::from_utf8(output.stdout)
+        let raw_body = String::from_utf8(output.stdout)
             .map_err(|e| format!("업데이트 응답 디코딩 실패: {}", e))?;
-        let manifest: RemoteVersionManifest = serde_json::from_str(body.trim())
+        let clean_body = raw_body.trim().trim_start_matches('\u{feff}');
+        let manifest: RemoteVersionManifest = serde_json::from_str(clean_body)
             .map_err(|e| format!("업데이트 정보 파싱 실패: {}", e))?;
 
         if !manifest.windows_url.starts_with(ALLOWED_URL_PREFIX) {
@@ -143,11 +156,14 @@ mod imp {
         // 환경변수로 URL/경로/해시를 전달해 PowerShell 문자열 인젝션을 방지합니다.
         let dl_script = r#"
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $url = $env:CALWIDGET_DL_URL
 $dst = $env:CALWIDGET_DL_DST
 $expectedSha = $env:CALWIDGET_DL_SHA
-Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri $url -OutFile $dst
+$wc = New-Object System.Net.WebClient
+$wc.Headers.Add('User-Agent', 'CalWidget-Updater')
+$wc.DownloadFile($url, $dst)
 Unblock-File -LiteralPath $dst -ErrorAction SilentlyContinue
 $item = Get-Item -LiteralPath $dst
 if ($item.Length -lt 1048576) {

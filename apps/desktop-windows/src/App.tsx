@@ -1125,7 +1125,12 @@ export function App() {
     try {
       await downloadAndApplyUpdate(info.download_url, info.sha256);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '업데이트 적용에 실패했습니다.';
+      const msg =
+        typeof err === 'string'
+          ? err
+          : err instanceof Error
+            ? err.message
+            : '업데이트 적용에 실패했습니다.';
       setUpdateBanner({
         message: `업데이트 실패: ${msg}`,
         isError: true,
@@ -1156,7 +1161,12 @@ export function App() {
         }
       } catch (err) {
         if (!silentIfLatest) {
-          const msg = err instanceof Error ? err.message : '업데이트 확인 실패';
+          const msg =
+            typeof err === 'string'
+              ? err
+              : err instanceof Error
+                ? err.message
+                : '업데이트 확인 실패';
           setUpdateStatusText(msg);
         }
       } finally {

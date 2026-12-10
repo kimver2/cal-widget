@@ -109,17 +109,23 @@ fn clear_auth_session(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn check_for_update() -> Result<updater::UpdateCheckResult, String> {
-    updater::check_for_update()
+async fn check_for_update() -> Result<updater::UpdateCheckResult, String> {
+    tauri::async_runtime::spawn_blocking(updater::check_for_update)
+        .await
+        .map_err(|e| format!("업데이트 확인 작업 오류: {}", e))?
 }
 
 #[tauri::command]
-fn download_and_apply_update(
+async fn download_and_apply_update(
     app: AppHandle,
     download_url: String,
     expected_sha256: Option<String>,
 ) -> Result<(), String> {
-    updater::download_and_apply_update(&app, download_url, expected_sha256)
+    tauri::async_runtime::spawn_blocking(move || {
+        updater::download_and_apply_update(&app, download_url, expected_sha256)
+    })
+    .await
+    .map_err(|e| format!("업데이트 적용 작업 오류: {}", e))?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
