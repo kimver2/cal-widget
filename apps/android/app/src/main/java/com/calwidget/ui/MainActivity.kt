@@ -1,11 +1,16 @@
 package com.calwidget.ui
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,12 +68,15 @@ import com.calwidget.R
 import com.calwidget.data.local.CalDatabase
 import com.calwidget.data.local.EventEntity
 import com.calwidget.data.remote.SupabaseSyncRepository
+import com.calwidget.reminder.EventReminderScheduler
 import com.calwidget.sync.SyncWorker
 import com.calwidget.update.AppUpdater
 import com.calwidget.update.UpdateInfo
 import com.calwidget.widget.CalGlanceWidget
 import io.github.jan.supabase.auth.status.SessionStatus
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -127,6 +135,21 @@ class MainActivity : ComponentActivity() {
     private lateinit var repo: SupabaseSyncRepository
     private val requestedDateState = mutableStateOf<String?>(null)
     private val requestedOpenCreateState = mutableStateOf(false)
+    private val permissionVersionState = mutableIntStateOf(0)
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        permissionVersionState.intValue += 1
+    }
+
+    fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !EventReminderScheduler.hasNotificationPermission(this)
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     private fun handleWidgetLaunchIntent(intent: Intent?) {
         if (intent == null) return
@@ -149,6 +172,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        EventReminderScheduler.ensureChannel(applicationContext)
+        requestNotificationPermissionIfNeeded()
         SyncWorker.schedulePeriodic(applicationContext)
 
         val db = CalDatabase.getInstance(applicationContext)
@@ -162,6 +187,8 @@ class MainActivity : ComponentActivity() {
                 repo = repo,
                 requestedDateKey = requestedDateState.value,
                 requestedOpenCreate = requestedOpenCreateState.value,
+                permissionRefreshKey = permissionVersionState.intValue,
+                onRequestNotificationPermission = { requestNotificationPermissionIfNeeded() },
                 onConsumeWidgetRequest = {
                     requestedDateState.value = null
                     requestedOpenCreateState.value = false
@@ -189,6 +216,8 @@ private fun CalWidgetApp(
     repo: SupabaseSyncRepository,
     requestedDateKey: String?,
     requestedOpenCreate: Boolean,
+    permissionRefreshKey: Int = 0,
+    onRequestNotificationPermission: () -> Unit = {},
     onConsumeWidgetRequest: () -> Unit,
     onWidgetRefresh: suspend () -> Unit,
 ) {
@@ -212,6 +241,8 @@ private fun CalWidgetApp(
             repo = repo,
             requestedDateKey = requestedDateKey,
             requestedOpenCreate = requestedOpenCreate,
+            permissionRefreshKey = permissionRefreshKey,
+            onRequestNotificationPermission = onRequestNotificationPermission,
             onConsumeWidgetRequest = onConsumeWidgetRequest,
             themeMode = themeMode,
             firstDayOfWeek = firstDayOfWeek,
@@ -245,6 +276,8 @@ private fun CalCompanionScreen(
     repo: SupabaseSyncRepository,
     requestedDateKey: String?,
     requestedOpenCreate: Boolean,
+    permissionRefreshKey: Int = 0,
+    onRequestNotificationPermission: () -> Unit = {},
     onConsumeWidgetRequest: () -> Unit,
     themeMode: String,
     firstDayOfWeek: Int,
@@ -338,6 +371,12 @@ private fun CalCompanionScreen(
         repo.ensureDefaultLocalCalendar()
         repo.ensureDefaultBabyProfile()
         runUpdateCheck(silentIfLatest = true)
+    }
+
+    LaunchedEffect(events) {
+        withContext(Dispatchers.IO) {
+            EventReminderScheduler.rescheduleAll(context)
+        }
     }
 
     DisposableEffect(context) {
@@ -792,6 +831,32 @@ private fun CalCompanionScreen(
                     onCheckForUpdate = {
                         scope.launch {
                             runUpdateCheck(silentIfLatest = false)
+                        }
+                    },
+                    hasNotificationPermission = remember(resumeTick, permissionRefreshKey) {
+                        EventReminderScheduler.hasNotificationPermission(context)
+                    },
+                    canScheduleExactAlarms = remember(resumeTick, permissionRefreshKey) {
+                        EventReminderScheduler.canScheduleExactAlarms(context)
+                    },
+                    onRequestNotificationPermission = onRequestNotificationPermission,
+                    onOpenExactAlarmSettings = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            val intent = Intent(
+                                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                            context.startActivity(intent)
+                        }
+                    },
+                    onSendTestNotification = {
+                        if (!EventReminderScheduler.hasNotificationPermission(context)) {
+                            onRequestNotificationPermission()
+                        } else {
+                            EventReminderScheduler.showTestNotification(context)
+                            scope.launch {
+                                snackbarHostState.showSnackbar("테스트 알림을 발송했습니다. 상단 알림바를 확인하세요.")
+                            }
                         }
                     },
                 )

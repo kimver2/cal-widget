@@ -1,8 +1,12 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
-function isTauriRuntime(): boolean {
+export function isDesktopTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+function isTauriRuntime(): boolean {
+  return isDesktopTauriRuntime();
 }
 
 export async function setDesktopPinned(pinned: boolean): Promise<void> {
@@ -94,6 +98,11 @@ export interface UpdateCheckResult {
 export async function checkForUpdate(): Promise<UpdateCheckResult | null> {
   if (!isTauriRuntime()) return null;
   return invoke<UpdateCheckResult>('check_for_update');
+}
+
+export async function sendSystemNotification(title: string, body: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke('send_system_notification', { title, body });
 }
 
 export async function downloadAndApplyUpdate(

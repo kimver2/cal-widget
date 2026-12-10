@@ -12,6 +12,7 @@ interface SettingsPopoverProps {
   onToggleAutostart: (enabled: boolean) => Promise<void> | void;
   onCheckForUpdate: () => Promise<void> | void;
   onRequestNotificationPermission: () => Promise<unknown> | void;
+  onSendTestNotification?: () => void;
   onClose: () => void;
 }
 
@@ -32,6 +33,7 @@ export function SettingsPopover({
   onToggleAutostart,
   onCheckForUpdate,
   onRequestNotificationPermission,
+  onSendTestNotification,
   onClose,
 }: SettingsPopoverProps) {
   return (
@@ -139,16 +141,23 @@ export function SettingsPopover({
         <span className="field-label">데스크톱 알림</span>
         <div className="notification-status-row">
           <span className="field-hint">
-            {notificationPermission === 'granted' && '알림 허용됨'}
+            {notificationPermission === 'granted' && 'Windows 시스템 알림 활성'}
             {notificationPermission === 'denied' && '브라우저/시스템 설정에서 차단됨'}
             {notificationPermission === 'default' && '권한 미요청'}
             {notificationPermission === 'unsupported' && '인앱 토스트만 지원'}
           </span>
-          {notificationPermission === 'default' && (
-            <button type="button" onClick={() => void onRequestNotificationPermission()}>
-              권한 요청
-            </button>
-          )}
+          <div className="chip-row">
+            {notificationPermission === 'default' && (
+              <button type="button" onClick={() => void onRequestNotificationPermission()}>
+                권한 요청
+              </button>
+            )}
+            {onSendTestNotification && (
+              <button type="button" onClick={onSendTestNotification}>
+                테스트 알림
+              </button>
+            )}
+          </div>
         </div>
       </div>
       <div className="settings-group">

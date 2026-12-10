@@ -15,6 +15,9 @@ interface EventDao {
     @Query("SELECT * FROM events WHERE deletedAt IS NULL ORDER BY startAt ASC LIMIT :limit")
     suspend fun getActiveEventsSnapshot(limit: Int = 20): List<EventEntity>
 
+    @Query("SELECT * FROM events WHERE deletedAt IS NULL AND isCompleted = 0 ORDER BY startAt ASC")
+    suspend fun getActiveIncompleteEvents(): List<EventEntity>
+
     @Query("SELECT * FROM events WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): EventEntity?
 

@@ -255,6 +255,43 @@ mod imp {
             }
         }
     }
+
+    pub fn send_system_notification(title: String, body: String) -> Result<(), String> {
+        let exe_path = std::env::current_exe()
+            .ok()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+
+        std::thread::spawn(move || {
+            let script = r#"
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$n = New-Object System.Windows.Forms.NotifyIcon
+try {
+  $exe = $env:CALWIDGET_EXE_PATH
+  if ($exe -and (Test-Path $exe)) { $n.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe) }
+  else { $n.Icon = [System.Drawing.SystemIcons]::Information }
+} catch { $n.Icon = [System.Drawing.SystemIcons]::Information }
+$n.BalloonTipIcon = [System.Windows.Forms.ToolTipIcon]::Info
+$n.BalloonTipTitle = $env:CALWIDGET_NOTIF_TITLE
+$n.BalloonTipText = $env:CALWIDGET_NOTIF_BODY
+$n.Visible = $true
+[System.Media.SystemSounds]::Exclamation.Play()
+$n.ShowBalloonTip(10000)
+Start-Sleep -Milliseconds 4000
+$n.Visible = $false
+$n.Dispose()
+"#;
+            let _ = Command::new("powershell.exe")
+                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
+                .env("CALWIDGET_NOTIF_TITLE", title)
+                .env("CALWIDGET_NOTIF_BODY", body)
+                .env("CALWIDGET_EXE_PATH", exe_path)
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        });
+        Ok(())
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -312,9 +349,14 @@ mod imp {
         AUTOSTART_STATE.store(enabled, Ordering::Relaxed);
         Ok(())
     }
+
+    pub fn send_system_notification(_title: String, _body: String) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 pub use imp::{
     bring_to_front_center, is_autostart_enabled, is_desktop_pinned, is_widget_visible,
-    set_autostart_enabled, set_click_through, set_desktop_pinned, set_widget_visible,
+    send_system_notification, set_autostart_enabled, set_click_through, set_desktop_pinned,
+    set_widget_visible,
 };

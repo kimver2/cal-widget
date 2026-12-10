@@ -78,6 +78,11 @@ fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> 
 }
 
 #[tauri::command]
+fn send_system_notification(title: String, body: String) -> Result<(), String> {
+    win32_desktop::send_system_notification(title, body)
+}
+
+#[tauri::command]
 fn load_auth_session(app: AppHandle) -> Result<Option<String>, String> {
     let path = auth_session_path(&app)?;
     if !path.exists() {
@@ -248,6 +253,7 @@ pub fn run() {
             set_widget_opacity,
             get_autostart_enabled,
             set_autostart_enabled,
+            send_system_notification,
             load_auth_session,
             save_auth_session,
             clear_auth_session,

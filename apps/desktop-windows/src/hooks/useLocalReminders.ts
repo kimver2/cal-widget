@@ -4,15 +4,22 @@ import {
   type CalendarEvent,
   type UpcomingReminder,
 } from '@cal-widget/shared';
+import { isDesktopTauriRuntime, sendSystemNotification } from '../lib/tauriBridge.ts';
 
-const FIRED_REMINDERS_KEY = 'calwidget.firedReminders.v1';
-const MAX_FIRED_CACHE = 200;
+const FIRED_REMINDERS_KEY = 'calwidget.firedReminders.v2';
+const MAX_FIRED_CACHE = 300;
+const REMINDER_LOOKBACK_MS = 5 * 60_000;
+const REMINDER_LOOKAHEAD_MS = 10_000;
+const REMINDER_POLL_INTERVAL_MS = 10_000;
 
 export interface ActiveReminderToast extends UpcomingReminder {
   key: string;
 }
 
 function getNotificationPermission(): NotificationPermission | 'unsupported' {
+  if (isDesktopTauriRuntime()) {
+    return 'granted';
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
@@ -21,7 +28,7 @@ function getNotificationPermission(): NotificationPermission | 'unsupported' {
 
 function loadFiredKeys(): string[] {
   try {
-    const raw = sessionStorage.getItem(FIRED_REMINDERS_KEY);
+    const raw = localStorage.getItem(FIRED_REMINDERS_KEY);
     return raw ? (JSON.parse(raw) as string[]) : [];
   } catch {
     return [];
@@ -30,9 +37,9 @@ function loadFiredKeys(): string[] {
 
 function saveFiredKeys(keys: string[]) {
   try {
-    sessionStorage.setItem(FIRED_REMINDERS_KEY, JSON.stringify(keys.slice(-MAX_FIRED_CACHE)));
+    localStorage.setItem(FIRED_REMINDERS_KEY, JSON.stringify(keys.slice(-MAX_FIRED_CACHE)));
   } catch {
-    // sessionStorage 접근 불가 환경 무시
+    // localStorage 접근 불가 환경 무시
   }
 }
 
@@ -64,6 +71,11 @@ export function useLocalReminders(params: {
   const fireToastAndNotification = useCallback((toast: ActiveReminderToast) => {
     setActiveToasts((prev) => (prev.some((t) => t.key === toast.key) ? prev : [...prev, toast]));
 
+    if (isDesktopTauriRuntime()) {
+      void sendSystemNotification(toast.event.title, formatReminderBody(toast));
+      return;
+    }
+
     if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
       try {
         new Notification(toast.event.title, {
@@ -86,8 +98,8 @@ export function useLocalReminders(params: {
 
     const upcoming = computeUpcomingReminders(
       visibleEvents,
-      new Date(now - 60_000),
-      new Date(now + 5_000)
+      new Date(now - REMINDER_LOOKBACK_MS),
+      new Date(now + REMINDER_LOOKAHEAD_MS)
     );
     if (upcoming.length === 0) return;
 
@@ -96,7 +108,7 @@ export function useLocalReminders(params: {
     let updated = false;
 
     for (const item of upcoming) {
-      const key = `${item.event.id}::${item.occurrenceStart}::${item.reminderMinutes}`;
+      const key = `${item.event.id}::${item.triggerAt}::${item.reminderMinutes}`;
       if (firedSet.has(key)) continue;
 
       firedSet.add(key);
@@ -117,8 +129,19 @@ export function useLocalReminders(params: {
   useEffect(() => {
     evaluateReminders();
     if (!enabled) return;
-    const timer = window.setInterval(evaluateReminders, 20_000);
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(evaluateReminders, REMINDER_POLL_INTERVAL_MS);
+    const onFocusOrVisible = () => {
+      if (document.visibilityState !== 'hidden') {
+        evaluateReminders();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
   }, [evaluateReminders, enabled]);
 
   useEffect(() => {
@@ -168,11 +191,53 @@ export function useLocalReminders(params: {
     [dismissToast, fireToastAndNotification]
   );
 
+  const sendTestNotification = useCallback(() => {
+    const nowIso = new Date().toISOString();
+    const sampleEvent: CalendarEvent = {
+      id: `test-${Date.now()}`,
+      calendar_id: 'local',
+      user_id: 'local',
+      title: 'CalWidget 알림 테스트',
+      description: '',
+      location: null,
+      location_address: null,
+      location_lat: null,
+      location_lng: null,
+      location_url: null,
+      start_at: nowIso,
+      end_at: nowIso,
+      is_all_day: false,
+      timezone: 'Asia/Seoul',
+      color_override: null,
+      is_completed: false,
+      reminder_minutes: [0],
+      is_lunar: false,
+      rrule: null,
+      exdates: [],
+      recurrence_id: null,
+      original_start_at: null,
+      created_by: null,
+      updated_by: null,
+      version: 1,
+      created_at: nowIso,
+      updated_at: nowIso,
+      deleted_at: null,
+    };
+    fireToastAndNotification({
+      event: sampleEvent,
+      occurrenceStart: nowIso,
+      reminderMinutes: 0,
+      triggerAt: nowIso,
+      key: `test-toast-${Date.now()}`,
+    });
+  }, [fireToastAndNotification]);
+
   return {
     permission,
     activeToasts,
     requestPermission,
     dismissToast,
     snoozeToast,
+    sendTestNotification,
   };
 }

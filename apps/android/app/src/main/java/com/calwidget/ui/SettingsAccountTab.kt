@@ -68,6 +68,11 @@ fun SettingsAccountTab(
     isCheckingUpdate: Boolean = false,
     updateStatusMessage: String? = null,
     onCheckForUpdate: () -> Unit = {},
+    hasNotificationPermission: Boolean = true,
+    canScheduleExactAlarms: Boolean = true,
+    onRequestNotificationPermission: () -> Unit = {},
+    onOpenExactAlarmSettings: () -> Unit = {},
+    onSendTestNotification: () -> Unit = {},
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -321,6 +326,68 @@ fun SettingsAccountTab(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(if (isCheckingUpdate) "업데이트 확인 중..." else "업데이트 확인 및 설치")
+                }
+            }
+        }
+
+        // 6. 일정 알림 설정 및 테스트
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+            colors = androidx.compose.material3.CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+            ),
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("일정 알림", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    text = if (hasNotificationPermission) {
+                        "알림 권한: 허용됨"
+                    } else {
+                        "알림 권한: 허용 필요 (미허용 시 알림이 표시되지 않습니다)"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (hasNotificationPermission) Color(0xFF059669) else MaterialTheme.colorScheme.error
+                )
+                Text(
+                    text = if (canScheduleExactAlarms) {
+                        "정확한 시각 알람: 허용됨"
+                    } else {
+                        "정확한 시각 알람: 제한됨 (배터리 절전 영향 가능)"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (!hasNotificationPermission) {
+                        Button(
+                            onClick = onRequestNotificationPermission,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("알림 권한 허용")
+                        }
+                    }
+                    if (!canScheduleExactAlarms) {
+                        OutlinedButton(
+                            onClick = onOpenExactAlarmSettings,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("정확한 알람 설정")
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = onSendTestNotification,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("테스트 알림 보내기")
                 }
             }
         }

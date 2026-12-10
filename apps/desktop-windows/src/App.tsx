@@ -721,8 +721,14 @@ export function App() {
     );
   }, [calendars, visibleCalendarIds, members, userId]);
 
-  const { permission, activeToasts, requestPermission, dismissToast, snoozeToast } =
-    useLocalReminders({
+  const {
+    permission,
+    activeToasts,
+    requestPermission,
+    dismissToast,
+    snoozeToast,
+    sendTestNotification,
+  } = useLocalReminders({
       events,
       visibleCalendarIds,
       enabled: true,
@@ -1583,6 +1589,7 @@ export function App() {
                 onToggleAutostart={handleToggleAutostart}
                 onCheckForUpdate={() => runUpdateCheck(false)}
                 onRequestNotificationPermission={requestPermission}
+                onSendTestNotification={sendTestNotification}
                 onClose={() => setShowSettings(false)}
               />
             )}
