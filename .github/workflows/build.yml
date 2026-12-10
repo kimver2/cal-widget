@@ -50,6 +50,17 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: npm run tauri --workspace=@cal-widget/desktop-windows -- build
 
+      - name: Prepare Portable Windows Executable
+        shell: pwsh
+        run: |
+          Copy-Item "apps/desktop-windows/src-tauri/target/release/cal-widget.exe" "apps/desktop-windows/src-tauri/target/release/CalWidget.exe" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: calwidget-windows-portable
+          path: apps/desktop-windows/src-tauri/target/release/CalWidget.exe
+          if-no-files-found: error
+
       - uses: actions/upload-artifact@v4
         with:
           name: calwidget-windows-installer
