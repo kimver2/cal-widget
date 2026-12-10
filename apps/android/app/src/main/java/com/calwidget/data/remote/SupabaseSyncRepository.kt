@@ -27,6 +27,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.json.JSONObject
@@ -256,18 +258,26 @@ class SupabaseSyncRepository(context: Context) {
         c.auth.awaitInitialization()
         val uid = currentUserId() ?: return
 
+        val hadSyncedCalendarsBefore = calendarDao.getSyncedActiveCalendarsSnapshot().isNotEmpty()
+        runCatching { c.postgrest.rpc("ensure_user_default_calendars") }
+
         val lastCalUpdated = calendarDao.getLastUpdatedAt()
         val remoteCals = c.postgrest["calendars"].select {
             if (lastCalUpdated != null) {
                 filter { gt("updated_at", lastCalUpdated) }
             }
         }.decodeList<CalendarEntity>()
-        calendarDao.mergeDeltaLww(remoteCals)
+        val normalizedCals = if (!hadSyncedCalendarsBefore) {
+            remoteCals.map { it.copy(isVisible = true) }
+        } else {
+            remoteCals
+        }
+        calendarDao.mergeDeltaLww(normalizedCals)
 
         var activeCals = calendarDao.getSyncedActiveCalendarsSnapshot()
         if (activeCals.isEmpty()) {
             val nowIso = Instant.now().toString()
-            val createdCal = CalendarEntity(
+            val personalCal = CalendarEntity(
                 id = UUID.randomUUID().toString(),
                 userId = uid,
                 name = "내 일정",
@@ -279,12 +289,25 @@ class SupabaseSyncRepository(context: Context) {
                 createdAt = nowIso,
                 updatedAt = nowIso,
             )
-            runCatching { c.postgrest["calendars"].upsert(createdCal) }
-            calendarDao.upsert(createdCal)
-            activeCals = listOf(createdCal)
+            val sharedCal = CalendarEntity(
+                id = UUID.randomUUID().toString(),
+                userId = uid,
+                name = "공유 캘린더",
+                color = "#10B981",
+                kind = "shared",
+                isDefault = false,
+                isVisible = true,
+                sortOrder = 1,
+                createdAt = nowIso,
+                updatedAt = nowIso,
+            )
+            runCatching { c.postgrest["calendars"].upsert(listOf(personalCal, sharedCal)) }
+            calendarDao.upsert(personalCal)
+            calendarDao.upsert(sharedCal)
+            activeCals = listOf(personalCal, sharedCal)
         }
 
-        val primaryCal = activeCals.first()
+        val primaryCal = activeCals.firstOrNull { it.isDefault } ?: activeCals.first()
         val localDrafts = dao.getLocalDraftEvents()
         for (draft in localDrafts) {
             val remapped = draft.copy(
@@ -566,6 +589,29 @@ class SupabaseSyncRepository(context: Context) {
         return runCatching {
             c.postgrest.rpc("list_my_pending_invitations").decodeList<PendingInvitationRemote>()
         }.getOrDefault(emptyList())
+    }
+
+    suspend fun shareEventToUsers(eventId: String, targetUserIds: List<String>): Result<Int> {
+        val c = client ?: return Result.failure(IllegalStateException("Supabase 환경 변수가 설정되지 않았습니다."))
+        val uid = currentUserId() ?: return Result.failure(IllegalStateException("로그인이 필요합니다."))
+        val cleanIds = targetUserIds.distinct().filter { it.isNotBlank() && it != uid }
+        if (cleanIds.isEmpty()) {
+            return Result.failure(IllegalArgumentException("공유할 사람을 선택해 주세요."))
+        }
+        return runCatching {
+            c.auth.awaitInitialization()
+            val localEvent = dao.getById(eventId)
+            if (localEvent != null) {
+                runCatching { c.postgrest["events"].upsert(localEvent) }
+            }
+            c.postgrest.rpc(
+                "share_event_to_users",
+                buildJsonObject {
+                    put("p_event_id", eventId)
+                    put("p_target_user_ids", JsonArray(cleanIds.map { JsonPrimitive(it) }))
+                }
+            ).decodeAs<Int>()
+        }
     }
 
     suspend fun listRegisteredUsers(): List<ProfileRemote> {

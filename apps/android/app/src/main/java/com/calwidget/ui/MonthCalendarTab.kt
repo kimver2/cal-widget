@@ -88,10 +88,10 @@ fun MonthCalendarTab(
     onSelectDate: (LocalDate) -> Unit,
     onToggleCalendarVisibility: (CalendarEntity) -> Unit,
     onCreateCalendar: (name: String, color: String, kind: String) -> Unit,
-    onOpenShareCalendar: (CalendarEntity) -> Unit,
     onToggleEventComplete: (EventEntity, Boolean) -> Unit,
     onOpenCreateEvent: (LocalDate) -> Unit,
     onOpenEditEvent: (EventEntity) -> Unit,
+    onShareEvent: (EventEntity) -> Unit,
     onSelectDayHighlight: (String, String) -> Unit,
     onClearDayHighlight: (DayHighlightEntity) -> Unit,
 ) {
@@ -192,12 +192,6 @@ fun MonthCalendarTab(
             }
             TextButton(onClick = { showCreateCalendarDialog = true }) {
                 Text("+ 캘린더", fontSize = 12.sp)
-            }
-            val shareTarget = calendars.firstOrNull { it.kind != "personal" } ?: calendars.firstOrNull()
-            if (shareTarget != null) {
-                TextButton(onClick = { onOpenShareCalendar(shareTarget) }) {
-                    Text("👥 공유", fontSize = 12.sp)
-                }
             }
         }
 
@@ -472,6 +466,9 @@ fun MonthCalendarTab(
                                         modifier = Modifier.clickable { openGoogleMaps(context, ev.location) }
                                     )
                                 }
+                            }
+                            TextButton(onClick = { onShareEvent(ev) }) {
+                                Text("공유", fontSize = 12.sp)
                             }
                         }
                     }

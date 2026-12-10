@@ -11,9 +11,11 @@ import {
   type CalendarEvent,
   type CalendarMember,
   type EventAttachment,
+  type Profile,
   type RRuleFreq,
   type UserPreferences,
 } from '@cal-widget/shared';
+import { listRegisteredUsers, shareEventToUsers } from '../lib/supabase.ts';
 
 export type EventDeleteAction =
   | { kind: 'single'; event: CalendarEvent }
@@ -216,6 +218,47 @@ export function EventDetailModal({
   const [isLunar, setIsLunar] = useState(initialEvent?.is_lunar ?? false);
   const [description, setDescription] = useState(initialEvent?.description ?? '');
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [showSharePanel, setShowSharePanel] = useState(false);
+  const [shareUsers, setShareUsers] = useState<Profile[]>([]);
+  const [shareSelectedIds, setShareSelectedIds] = useState<Set<string>>(new Set());
+  const [shareLoading, setShareLoading] = useState(false);
+  const [shareStatus, setShareStatus] = useState<string | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
+
+  const handleToggleSharePanel = async () => {
+    const next = !showSharePanel;
+    setShowSharePanel(next);
+    setShareStatus(null);
+    setShareError(null);
+    if (next && userId && shareUsers.length === 0) {
+      setShareLoading(true);
+      try {
+        const list = await listRegisteredUsers();
+        setShareUsers(list.filter((u) => u.id !== userId));
+      } catch (err) {
+        setShareError(err instanceof Error ? err.message : '사용자 목록을 불러오지 못했습니다.');
+      } finally {
+        setShareLoading(false);
+      }
+    }
+  };
+
+  const handleShareSelectedUsers = async () => {
+    if (!initialEvent || shareSelectedIds.size === 0) return;
+    setShareLoading(true);
+    setShareStatus(null);
+    setShareError(null);
+    try {
+      const count = await shareEventToUsers(initialEvent.id, Array.from(shareSelectedIds));
+      setShareStatus(`${count}명의 공유 캘린더에 이 일정을 추가했습니다.`);
+      setShareSelectedIds(new Set());
+    } catch (err) {
+      setShareError(err instanceof Error ? err.message : '일정 공유에 실패했습니다.');
+    } finally {
+      setShareLoading(false);
+    }
+  };
+
   const [isSaving, setIsSaving] = useState(false);
 
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
@@ -1071,6 +1114,64 @@ export function EventDetailModal({
               disabled={isReadOnly}
             />
           </div>
+
+          {mode === 'edit' && initialEvent && userId && (
+            <div className="form-section share-card">
+              <div className="inline-input" style={{ justifyContent: 'space-between' }}>
+                <span className="field-label">👥 다른 사람 공유 캘린더로 보내기</span>
+                <button type="button" onClick={() => void handleToggleSharePanel()}>
+                  {showSharePanel ? '닫기' : '공유할 사람 선택'}
+                </button>
+              </div>
+              {showSharePanel && (
+                <div className="member-list">
+                  {shareLoading && <span className="field-hint">처리 중...</span>}
+                  {!shareLoading && shareUsers.length === 0 && (
+                    <span className="field-hint">
+                      아직 다른 가입자가 없습니다. 가족/지인이 CalWidget에 Google 로그인하면 여기에 표시됩니다.
+                    </span>
+                  )}
+                  {shareUsers.map((u) => {
+                    const checked = shareSelectedIds.has(u.id);
+                    return (
+                      <label key={u.id} className="member-row" style={{ cursor: 'pointer' }}>
+                        <span className="inline-input">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              setShareSelectedIds((prev) => {
+                                const next = new Set(prev);
+                                if (e.target.checked) next.add(u.id);
+                                else next.delete(u.id);
+                                return next;
+                              });
+                            }}
+                          />
+                          <span>
+                            {u.display_name || u.email || u.id.slice(0, 8)}
+                            {u.email ? ` (${u.email})` : ''}
+                          </span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                  {shareUsers.length > 0 && (
+                    <button
+                      type="button"
+                      className="primary-btn"
+                      disabled={shareLoading || shareSelectedIds.size === 0}
+                      onClick={() => void handleShareSelectedUsers()}
+                    >
+                      선택한 {shareSelectedIds.size}명에게 공유
+                    </button>
+                  )}
+                  {shareStatus && <p className="field-hint">{shareStatus}</p>}
+                  {shareError && <p className="auth-error">{shareError}</p>}
+                </div>
+              )}
+            </div>
+          )}
 
           {validationError && <p className="auth-error">{validationError}</p>}
 

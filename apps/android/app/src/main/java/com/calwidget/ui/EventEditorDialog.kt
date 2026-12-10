@@ -84,6 +84,7 @@ fun EventEditorDialog(
     userId: String?,
     onSave: (EventEntity) -> Unit,
     onDelete: (EventEntity) -> Unit,
+    onShare: ((EventEntity) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -298,6 +299,15 @@ fun EventEditorDialog(
 
                 errorMessage?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+
+                if (initialEvent != null && onShare != null) {
+                    OutlinedButton(
+                        onClick = { onShare(initialEvent) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("👥 이 일정 공유하기")
+                    }
                 }
             }
         },

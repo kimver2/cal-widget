@@ -339,6 +339,25 @@ export async function acceptCalendarInvitation(token: string): Promise<string> {
   return data as string;
 }
 
+export async function ensureUserDefaultCalendars(): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase.rpc('ensure_user_default_calendars');
+  if (error) throw error;
+}
+
+export async function shareEventToUsers(
+  eventId: string,
+  targetUserIds: string[]
+): Promise<number> {
+  if (!supabase) throw new Error('Supabase 환경 변수가 설정되지 않았습니다.');
+  const { data, error } = await supabase.rpc('share_event_to_users', {
+    p_event_id: eventId,
+    p_target_user_ids: targetUserIds,
+  });
+  if (error) throw error;
+  return Number(data ?? 0);
+}
+
 export async function listRegisteredUsers(): Promise<Profile[]> {
   if (!supabase) return [];
   const { data, error } = await supabase.rpc('list_registered_users');

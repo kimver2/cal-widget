@@ -25,6 +25,7 @@ import {
   createAttachmentSignedUrl,
   createLinkAttachment,
   ensureDefaultPersonalCalendar,
+  ensureUserDefaultCalendars,
   fetchAttachmentsDelta,
   fetchCalendarMembersDelta,
   fetchCalendarsDelta,
@@ -319,6 +320,7 @@ export function App() {
       setUserId(uid);
 
       try {
+        await ensureUserDefaultCalendars().catch(() => {});
         const [
           remoteCals,
           remoteMembers,

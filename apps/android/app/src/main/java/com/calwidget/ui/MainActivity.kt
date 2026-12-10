@@ -42,9 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.glance.appwidget.updateAll
 import com.calwidget.data.local.CalDatabase
-import com.calwidget.data.local.CalendarEntity
 import com.calwidget.data.local.EventEntity
-import com.calwidget.data.remote.PendingInvitationRemote
 import com.calwidget.data.remote.SupabaseSyncRepository
 import com.calwidget.sync.SyncWorker
 import com.calwidget.widget.CalGlanceWidget
@@ -175,8 +173,7 @@ private fun CalCompanionScreen(
 
     var editingEvent by remember { mutableStateOf<EventEntity?>(null) }
     var createForDate by remember { mutableStateOf<LocalDate?>(null) }
-    var sharingCalendar by remember { mutableStateOf<CalendarEntity?>(null) }
-    var pendingInvitations by remember { mutableStateOf<List<PendingInvitationRemote>>(emptyList()) }
+    var sharingEvent by remember { mutableStateOf<EventEntity?>(null) }
     var isAuthBusy by remember { mutableStateOf(false) }
     var authErrorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -190,13 +187,10 @@ private fun CalCompanionScreen(
             runCatching {
                 repo.registerCurrentFcmToken()
                 repo.syncDelta()
-                pendingInvitations = repo.listMyPendingInvitations()
                 onWidgetRefresh()
             }.onFailure {
                 authErrorMessage = SupabaseSyncRepository.formatAuthError(it)
             }
-        } else {
-            pendingInvitations = emptyList()
         }
     }
 
@@ -313,9 +307,6 @@ private fun CalCompanionScreen(
                             snackbarHostState.showSnackbar("'$name' 캘린더를 만들었습니다.")
                         }
                     },
-                    onOpenShareCalendar = { cal ->
-                        sharingCalendar = cal
-                    },
                     onToggleEventComplete = { ev, checked ->
                         scope.launch {
                             val updated = ev.copy(
@@ -335,6 +326,9 @@ private fun CalCompanionScreen(
                     onOpenEditEvent = { ev ->
                         createForDate = null
                         editingEvent = ev
+                    },
+                    onShareEvent = { ev ->
+                        sharingEvent = ev
                     },
                     onSelectDayHighlight = { dateKey, bgColor ->
                         scope.launch {
@@ -366,6 +360,9 @@ private fun CalCompanionScreen(
                     onOpenEditEvent = { ev ->
                         createForDate = null
                         editingEvent = ev
+                    },
+                    onShareEvent = { ev ->
+                        sharingEvent = ev
                     }
                 )
 
@@ -375,7 +372,6 @@ private fun CalCompanionScreen(
                     isAuthBusy = isAuthBusy,
                     authErrorMessage = authErrorMessage,
                     calendars = calendars,
-                    pendingInvitations = pendingInvitations,
                     themeMode = themeMode,
                     firstDayOfWeek = firstDayOfWeek,
                     showHolidays = showHolidays,
@@ -436,20 +432,6 @@ private fun CalCompanionScreen(
                             snackbarHostState.showSnackbar("로그아웃되었습니다.")
                         }
                     },
-                    onAcceptInvitation = { token ->
-                        scope.launch {
-                            repo.acceptCalendarInvitation(token).onSuccess {
-                                pendingInvitations = repo.listMyPendingInvitations()
-                                onWidgetRefresh()
-                                snackbarHostState.showSnackbar("공유 캘린더에 참여했습니다.")
-                            }.onFailure {
-                                snackbarHostState.showSnackbar(it.message ?: "초대 수락에 실패했습니다.")
-                            }
-                        }
-                    },
-                    onOpenShareCalendar = { cal ->
-                        sharingCalendar = cal
-                    },
                     onToggleCalendarVisibility = { cal ->
                         scope.launch {
                             repo.toggleCalendarVisibility(cal)
@@ -488,6 +470,11 @@ private fun CalCompanionScreen(
                     onWidgetRefresh()
                 }
             },
+            onShare = { target ->
+                createForDate = null
+                editingEvent = null
+                sharingEvent = target
+            },
             onDismiss = {
                 createForDate = null
                 editingEvent = null
@@ -495,13 +482,19 @@ private fun CalCompanionScreen(
         )
     }
 
-    val targetShareCal = sharingCalendar
-    if (targetShareCal != null) {
-        ShareCalendarDialog(
-            calendar = targetShareCal,
+    val targetShareEvent = sharingEvent
+    if (targetShareEvent != null) {
+        ShareEventDialog(
+            event = targetShareEvent,
             repo = repo,
             onOpenLoginTab = { activeTab = 2 },
-            onDismiss = { sharingCalendar = null }
+            onShared = { count ->
+                sharingEvent = null
+                scope.launch {
+                    snackbarHostState.showSnackbar("${count}명의 공유 캘린더에 일정을 추가했습니다.")
+                }
+            },
+            onDismiss = { sharingEvent = null }
         )
     }
 }

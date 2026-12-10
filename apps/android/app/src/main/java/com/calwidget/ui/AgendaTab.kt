@@ -20,6 +20,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +45,7 @@ fun AgendaTab(
     events: List<EventEntity>,
     onToggleComplete: (EventEntity, Boolean) -> Unit,
     onOpenEditEvent: (EventEntity) -> Unit,
+    onShareEvent: (EventEntity) -> Unit,
 ) {
     val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
@@ -136,6 +138,9 @@ fun AgendaTab(
                                         modifier = Modifier.clickable { openGoogleMaps(context, ev.location) }
                                     )
                                 }
+                            }
+                            TextButton(onClick = { onShareEvent(ev) }) {
+                                Text("공유")
                             }
                         }
                     }
