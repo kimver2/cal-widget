@@ -8,7 +8,6 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.util.Calendar as JavaCalendar
 
 data class MonthCell(
     val date: LocalDate,
@@ -68,13 +67,12 @@ fun buildMonthGrid(yearMonth: YearMonth, firstDayOfWeek: Int = 0): List<MonthCel
 }
 
 fun getLunarDate(date: LocalDate): LunarInfo? = runCatching {
-    val cal = ChineseCalendar()
-    cal.set(JavaCalendar.YEAR, date.year)
-    cal.set(JavaCalendar.MONTH, date.monthValue - 1)
-    cal.set(JavaCalendar.DAY_OF_MONTH, date.dayOfMonth)
-    val lunarMonth = cal.get(JavaCalendar.MONTH) + 1
-    val lunarDay = cal.get(JavaCalendar.DAY_OF_MONTH)
-    val isLeap = cal.get(JavaCalendar.IS_LEAP_MONTH) == 1
+    val seoulZone = ZoneId.of("Asia/Seoul")
+    val cal = ChineseCalendar(android.icu.util.TimeZone.getTimeZone("Asia/Seoul"))
+    cal.timeInMillis = date.atTime(12, 0).atZone(seoulZone).toInstant().toEpochMilli()
+    val lunarMonth = cal.get(ChineseCalendar.MONTH) + 1
+    val lunarDay = cal.get(ChineseCalendar.DAY_OF_MONTH)
+    val isLeap = cal.get(ChineseCalendar.IS_LEAP_MONTH) == 1
     LunarInfo(
         month = lunarMonth,
         day = lunarDay,
