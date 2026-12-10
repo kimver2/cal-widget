@@ -63,8 +63,10 @@ fun ShareCalendarDialog(
     var isBusy by remember { mutableStateOf(false) }
     var members by remember { mutableStateOf<List<CalendarMemberRemote>>(emptyList()) }
     var profiles by remember { mutableStateOf<Map<String, ProfileRemote>>(emptyMap()) }
+    var registeredUsers by remember { mutableStateOf<List<ProfileRemote>>(emptyList()) }
     var invitations by remember { mutableStateOf<List<CalendarInvitationRemote>>(emptyList()) }
 
+    var directRole by remember { mutableStateOf("editor") }
     var inviteEmail by remember { mutableStateOf("") }
     var inviteRole by remember { mutableStateOf("editor") }
     var maxUses by remember { mutableIntStateOf(5) }
@@ -84,14 +86,21 @@ fun ShareCalendarDialog(
         runCatching {
             val mList = repo.fetchCalendarMembers(calendar.id)
             val pList = repo.fetchProfilesByIds(mList.map { it.userId })
-            val invList = if (mList.any { it.userId == currentUid && it.role == "owner" } || calendar.userId == currentUid) {
+            val ownerFlag = mList.any { it.userId == currentUid && it.role == "owner" } || calendar.userId == currentUid
+            val invList = if (ownerFlag) {
                 repo.fetchCalendarInvitations(calendar.id)
+            } else {
+                emptyList()
+            }
+            val dirList = if (ownerFlag) {
+                repo.listRegisteredUsers()
             } else {
                 emptyList()
             }
             members = mList
             profiles = pList.associateBy { it.id }
             invitations = invList
+            registeredUsers = dirList
         }.onFailure {
             errorMessage = SupabaseSyncRepository.formatAuthError(it)
         }
@@ -235,11 +244,94 @@ fun ShareCalendarDialog(
                         }
                     }
 
-                    // 2. 새 초대 만들기 (소유자 전용)
+                    // 2. 가입된 사용자에서 바로 추가 (소유자 전용)
                     if (isOwner) {
                         HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
                         Text(
-                            text = "새 초대 만들기",
+                            text = "가입된 사용자에서 바로 추가",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = directRole == "editor",
+                                onClick = { directRole = "editor" },
+                                label = { Text("편집자 (추가·수정)") }
+                            )
+                            FilterChip(
+                                selected = directRole == "viewer",
+                                onClick = { directRole = "viewer" },
+                                label = { Text("뷰어 (읽기 전용)") }
+                            )
+                        }
+                        val memberUserIds = members.map { it.userId }.toSet()
+                        val availableUsers = registeredUsers.filter { it.id !in memberUserIds && it.id != currentUid }
+                        if (availableUsers.isEmpty()) {
+                            Text(
+                                text = "아직 추가할 다른 가입자가 없습니다. 가족/지인이 CalWidget에 Google 로그인하면 여기에 자동으로 표시됩니다.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            availableUsers.forEach { user ->
+                                val name = user.displayName.ifBlank { user.email ?: user.id.take(8) }
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            if (!user.email.isNullOrBlank()) {
+                                                Text(
+                                                    text = user.email,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Button(
+                                            onClick = {
+                                                scope.launch {
+                                                    isBusy = true
+                                                    errorMessage = null
+                                                    statusMessage = null
+                                                    repo.addCalendarMemberDirect(calendar.id, user.id, directRole)
+                                                        .onSuccess {
+                                                            reloadData()
+                                                            statusMessage = "${name}님을 공유 멤버로 추가했습니다."
+                                                        }
+                                                        .onFailure {
+                                                            errorMessage = SupabaseSyncRepository.formatAuthError(it)
+                                                        }
+                                                    isBusy = false
+                                                }
+                                            },
+                                            enabled = !isBusy
+                                        ) {
+                                            Text("바로 추가", fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 3. 새 초대 만들기 (보조 수단: 링크/토큰)
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                        Text(
+                            text = "초대 링크/토큰으로 추가",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
                         )

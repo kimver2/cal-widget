@@ -339,6 +339,36 @@ export async function acceptCalendarInvitation(token: string): Promise<string> {
   return data as string;
 }
 
+export async function listRegisteredUsers(): Promise<Profile[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase.rpc('list_registered_users');
+  if (error) throw error;
+  return (data ?? []) as Profile[];
+}
+
+export async function addCalendarMemberDirect(params: {
+  calendarId: string;
+  targetUserId: string;
+  role: Exclude<CalendarRole, 'owner'>;
+}): Promise<CalendarMember | null> {
+  if (!supabase) throw new Error('Supabase 환경 변수가 설정되지 않았습니다.');
+  const { data: memberId, error } = await supabase.rpc('add_calendar_member_direct', {
+    p_calendar_id: params.calendarId,
+    p_target_user_id: params.targetUserId,
+    p_role: params.role,
+  });
+  if (error) throw error;
+  if (!memberId) return null;
+
+  const { data: row, error: fetchError } = await supabase
+    .from('calendar_members')
+    .select('*')
+    .eq('id', memberId)
+    .single();
+  if (fetchError) throw fetchError;
+  return row as CalendarMember;
+}
+
 export async function uploadEventPhotoAttachment(params: {
   calendarId: string;
   eventId: string;

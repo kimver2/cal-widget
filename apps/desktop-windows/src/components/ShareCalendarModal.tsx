@@ -7,9 +7,11 @@ import type {
   Profile,
 } from '@cal-widget/shared';
 import {
+  addCalendarMemberDirect,
   createCalendarInvitation,
   fetchCalendarInvitations,
   fetchProfilesByIds,
+  listRegisteredUsers,
   revokeCalendarInvitation,
   updateCalendarMemberDisplay,
   updateCalendarMemberRoleOrStatus,
@@ -57,7 +59,9 @@ export function ShareCalendarModal({
   );
 
   const [profiles, setProfiles] = useState<Map<string, Profile>>(new Map());
+  const [registeredUsers, setRegisteredUsers] = useState<Profile[]>([]);
   const [invitations, setInvitations] = useState<CalendarInvitation[]>([]);
+  const [directRole, setDirectRole] = useState<Exclude<CalendarRole, 'owner'>>('editor');
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<Exclude<CalendarRole, 'owner'>>('editor');
   const [maxUses, setMaxUses] = useState<number>(1);
@@ -81,12 +85,14 @@ export function ShareCalendarModal({
     if (!userId) return;
     try {
       const userIds = calendarMembers.map((m) => m.user_id);
-      const [profileList, inviteList] = await Promise.all([
+      const [profileList, inviteList, userDirList] = await Promise.all([
         fetchProfilesByIds(userIds),
         isOwner ? fetchCalendarInvitations(calendar.id) : Promise.resolve([]),
+        isOwner ? listRegisteredUsers() : Promise.resolve([]),
       ]);
       setProfiles(new Map(profileList.map((p) => [p.id, p])));
       setInvitations(inviteList);
+      setRegisteredUsers(userDirList);
     } catch (err) {
       console.error('Failed to load share details:', err);
     }
@@ -114,6 +120,31 @@ export function ShareCalendarModal({
       }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : '표시 설정 저장에 실패했습니다.');
+    }
+  };
+
+  const handleAddDirectMember = async (target: Profile) => {
+    if (!userId || !isOwner) return;
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setIsBusy(true);
+    try {
+      const added = await addCalendarMemberDirect({
+        calendarId: calendar.id,
+        targetUserId: target.id,
+        role: directRole,
+      });
+      if (added) {
+        onMemberUpdated(added);
+        setStatusMessage(
+          `${target.display_name || target.email || '선택한 사용자'}님을 공유 멤버로 추가했습니다.`
+        );
+        await loadShareDetails();
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : '멤버 직접 추가에 실패했습니다.');
+    } finally {
+      setIsBusy(false);
     }
   };
 
@@ -309,6 +340,54 @@ export function ShareCalendarModal({
 
             {isOwner && (
               <>
+                <div className="form-section share-card">
+                  <div className="inline-input" style={{ justifyContent: 'space-between' }}>
+                    <span className="field-label">가입된 사용자에서 바로 추가</span>
+                    <select
+                      value={directRole}
+                      onChange={(e) =>
+                        setDirectRole(e.target.value as Exclude<CalendarRole, 'owner'>)
+                      }
+                    >
+                      <option value="editor">편집자 (추가·수정 가능)</option>
+                      <option value="viewer">뷰어 (읽기 전용)</option>
+                    </select>
+                  </div>
+                  <div className="member-list">
+                    {(() => {
+                      const activeIds = new Set(calendarMembers.map((m) => m.user_id));
+                      const available = registeredUsers.filter(
+                        (u) => u.id !== userId && !activeIds.has(u.id)
+                      );
+                      if (available.length === 0) {
+                        return (
+                          <span className="field-hint">
+                            아직 추가할 다른 가입자가 없습니다. 가족/지인이 CalWidget에 Google 로그인하면 여기에 자동으로 표시됩니다.
+                          </span>
+                        );
+                      }
+                      return available.map((u) => (
+                        <div key={u.id} className="member-row">
+                          <div className="member-info">
+                            <span className="member-name">
+                              {u.display_name || u.email || u.id.slice(0, 8)}
+                            </span>
+                            {u.email && <span className="field-hint">{u.email}</span>}
+                          </div>
+                          <button
+                            type="button"
+                            className="primary-btn"
+                            disabled={isBusy}
+                            onClick={() => void handleAddDirectMember(u)}
+                          >
+                            바로 추가
+                          </button>
+                        </div>
+                      ));
+                    })()}
+                  </div>
+                </div>
+
                 <form className="form-section share-card" onSubmit={(e) => void handleCreateInvitation(e)}>
                   <span className="field-label">새 초대 만들기</span>
                   <div className="form-grid-2">

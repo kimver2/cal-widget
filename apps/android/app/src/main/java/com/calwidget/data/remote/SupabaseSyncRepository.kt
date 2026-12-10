@@ -568,6 +568,33 @@ class SupabaseSyncRepository(context: Context) {
         }.getOrDefault(emptyList())
     }
 
+    suspend fun listRegisteredUsers(): List<ProfileRemote> {
+        val c = client ?: return emptyList()
+        if (currentUserId() == null) return emptyList()
+        return runCatching {
+            c.postgrest.rpc("list_registered_users").decodeList<ProfileRemote>()
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun addCalendarMemberDirect(
+        calendarId: String,
+        targetUserId: String,
+        role: String,
+    ): Result<String> {
+        val c = client ?: return Result.failure(IllegalStateException("Supabase 환경 변수가 설정되지 않았습니다."))
+        if (currentUserId() == null) return Result.failure(IllegalStateException("로그인이 필요합니다."))
+        return runCatching {
+            c.postgrest.rpc(
+                "add_calendar_member_direct",
+                buildJsonObject {
+                    put("p_calendar_id", calendarId)
+                    put("p_target_user_id", targetUserId)
+                    put("p_role", role)
+                }
+            ).decodeAs<String>()
+        }
+    }
+
     private fun extractInviteToken(input: String): String? {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return null
