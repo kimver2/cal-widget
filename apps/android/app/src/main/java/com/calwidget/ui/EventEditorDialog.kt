@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.calwidget.data.local.CalendarEntity
 import com.calwidget.data.local.EventEntity
 import com.calwidget.data.remote.EventAttachmentRemote
@@ -242,7 +243,11 @@ fun EventEditorDialog(
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {},
+        properties = DialogProperties(
+            dismissOnClickOutside = false,
+            dismissOnBackPress = false,
+        ),
         title = { Text(if (isEdit) "일정 상세 편집" else "새 일정 추가") },
         text = {
             Column(

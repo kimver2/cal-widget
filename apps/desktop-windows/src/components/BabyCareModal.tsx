@@ -264,7 +264,7 @@ export function BabyCareModal({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop">
       <div className="detail-modal baby-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div className="baby-modal-title">

@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.calwidget.data.local.CalendarEntity
 import com.calwidget.data.local.EventEntity
 import java.time.Instant
@@ -56,7 +57,11 @@ fun AnniversaryQuickDialog(
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {},
+        properties = DialogProperties(
+            dismissOnClickOutside = false,
+            dismissOnBackPress = false,
+        ),
         title = { Text("🎂 생일·기념일 빠른 등록") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

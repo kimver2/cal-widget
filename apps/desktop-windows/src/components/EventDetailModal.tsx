@@ -680,7 +680,7 @@ export function EventDetailModal({
     isReadOnly || isExceptionRecord || (isRecurringMaster && editScope === 'this_occurrence');
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop">
       <div className="detail-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h3>{mode === 'create' ? '새 일정 추가' : '일정 상세 편집'}</h3>

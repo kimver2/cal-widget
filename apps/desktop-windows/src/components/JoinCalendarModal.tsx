@@ -44,7 +44,7 @@ export function JoinCalendarModal({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop">
       <div className="auth-modal join-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h3>📩 공유 캘린더 초대 수락</h3>

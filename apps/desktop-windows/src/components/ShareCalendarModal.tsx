@@ -231,7 +231,7 @@ export function ShareCalendarModal({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop">
       <div className="detail-modal share-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h3>👥 캘린더 공유 · {calendar.name}</h3>

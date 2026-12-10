@@ -181,7 +181,7 @@ export function CalendarBar({
       </div>
 
       {(isCreating || editingCalendar) && (
-        <div className="modal-backdrop" onClick={closeModal}>
+        <div className="modal-backdrop">
           <div className="auth-modal" onClick={(e) => e.stopPropagation()}>
             <h3>{isCreating ? '새 캘린더 만들기' : '캘린더 편집'}</h3>
             <form className="detail-form" onSubmit={(e) => void handleSave(e)}>

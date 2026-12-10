@@ -2084,7 +2084,7 @@ export function App() {
       />
 
       {showAuthModal && (
-        <div className="modal-backdrop" onClick={() => setShowAuthModal(false)}>
+        <div className="modal-backdrop">
           <div className="auth-modal" onClick={(e) => e.stopPropagation()}>
             <h3>Supabase 계정 동기화</h3>
             <p className="field-hint">한 번 로그인하면 PC를 껐다 켜도 자동 로그인됩니다.</p>
