@@ -1376,7 +1376,7 @@ export function App() {
             type="button"
             className={locked ? 'active' : ''}
             onClick={() => setLocked((l) => !l)}
-            title="잠금 (클릭 투과)"
+            title="잠금 (클릭 투과 — 해제: 트레이 아이콘 좌클릭 또는 우클릭 메뉴)"
           >
             {locked ? '🔒 잠김' : '🔓 잠금'}
           </button>
@@ -1434,6 +1434,12 @@ export function App() {
         onOpenShareModal={(cal) => setShareTargetCalendar(cal)}
         onOpenJoinModal={() => setShowJoinModal(true)}
       />
+
+      {locked && (
+        <div className="lock-notice-banner">
+          🔒 클릭 투과 잠금 중 · 작업표시줄 트레이 아이콘을 클릭하거나 우클릭 → &apos;클릭 투과 잠금 해제&apos;로 해제하세요.
+        </div>
+      )}
 
       {updateBanner && (
         <div className={`update-banner ${updateBanner.isError ? 'error' : ''}`}>

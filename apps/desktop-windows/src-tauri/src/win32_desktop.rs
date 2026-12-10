@@ -9,13 +9,16 @@ mod imp {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_BOTTOM,
-        HWND_TOP, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-        SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW, WINDOWPOS, WM_WINDOWPOSCHANGING, WS_EX_LAYERED,
-        WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+        GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+        GWL_EXSTYLE, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
+        SW_RESTORE, SW_SHOW, WINDOWPOS, WM_WINDOWPOSCHANGING, WS_EX_TOOLWINDOW,
+        WS_EX_TRANSPARENT,
     };
 
     static PINNED_STATE: AtomicBool = AtomicBool::new(true);
+    static LOCKED_STATE: AtomicBool = AtomicBool::new(false);
+    static VISIBLE_STATE: AtomicBool = AtomicBool::new(true);
     const SUBCLASS_ID: usize = 0xCA1_D35C;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
@@ -72,7 +75,16 @@ mod imp {
             } else {
                 let _ = SetWindowPos(
                     hwnd,
-                    HWND_TOP,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                );
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_NOTOPMOST,
                     0,
                     0,
                     0,
@@ -80,24 +92,32 @@ mod imp {
                     SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
                 );
                 let _ = ShowWindow(hwnd, SW_SHOW);
+                let _ = SetForegroundWindow(hwnd);
+                let _ = window.set_focus();
             }
         }
         Ok(())
     }
 
     pub fn set_click_through(window: &WebviewWindow, locked: bool) -> Result<(), String> {
+        LOCKED_STATE.store(locked, Ordering::Relaxed);
+        window
+            .set_ignore_cursor_events(locked)
+            .map_err(|e| e.to_string())?;
+
         let hwnd = window.hwnd().map_err(|e| e.to_string())?;
         let hwnd = HWND(hwnd.0 as _);
-
         unsafe {
-            let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-            let click_through_flags = WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0;
-            let next_style = if locked {
-                ex_style | click_through_flags
-            } else {
-                ex_style & !WS_EX_TRANSPARENT.0
-            };
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_style as isize);
+            if !locked {
+                let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+                if (ex_style & WS_EX_TRANSPARENT.0) != 0 {
+                    SetWindowLongPtrW(
+                        hwnd,
+                        GWL_EXSTYLE,
+                        (ex_style & !WS_EX_TRANSPARENT.0) as isize,
+                    );
+                }
+            }
             let _ = SetWindowPos(
                 hwnd,
                 HWND::default(),
@@ -111,31 +131,79 @@ mod imp {
         Ok(())
     }
 
+    pub fn is_widget_visible() -> bool {
+        VISIBLE_STATE.load(Ordering::Relaxed)
+    }
+
+    pub fn set_widget_visible(window: &WebviewWindow, visible: bool) -> Result<(), String> {
+        VISIBLE_STATE.store(visible, Ordering::Relaxed);
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+        let hwnd = HWND(hwnd.0 as _);
+        unsafe {
+            if !visible {
+                let _ = window.hide();
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            } else {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                if PINNED_STATE.load(Ordering::Relaxed) {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND_BOTTOM,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                    );
+                } else {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                    );
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND_NOTOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                    );
+                    let _ = SetForegroundWindow(hwnd);
+                    let _ = window.set_focus();
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn bring_to_front_center(window: &WebviewWindow) -> Result<(), String> {
         set_click_through(window, false)?;
-        let _ = window.unminimize();
+        set_desktop_pinned(window, false)?;
         let _ = window.center();
-        let _ = window.show();
+        set_widget_visible(window, true)?;
 
         let hwnd = window.hwnd().map_err(|e| e.to_string())?;
         let hwnd = HWND(hwnd.0 as _);
         unsafe {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            let z_order = if PINNED_STATE.load(Ordering::Relaxed) {
-                HWND_BOTTOM
-            } else {
-                HWND_TOP
-            };
             let _ = SetWindowPos(
                 hwnd,
-                z_order,
+                HWND_TOP,
                 0,
                 0,
                 0,
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
             );
+            let _ = SetForegroundWindow(hwnd);
         }
         let _ = window.set_focus();
         Ok(())
@@ -195,6 +263,7 @@ mod imp {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     static PINNED_STATE: AtomicBool = AtomicBool::new(true);
+    static VISIBLE_STATE: AtomicBool = AtomicBool::new(true);
     static AUTOSTART_STATE: AtomicBool = AtomicBool::new(true);
 
     pub fn is_desktop_pinned() -> bool {
@@ -206,7 +275,24 @@ mod imp {
         Ok(())
     }
 
-    pub fn set_click_through(_window: &WebviewWindow, _locked: bool) -> Result<(), String> {
+    pub fn set_click_through(window: &WebviewWindow, locked: bool) -> Result<(), String> {
+        let _ = window.set_ignore_cursor_events(locked);
+        Ok(())
+    }
+
+    pub fn is_widget_visible() -> bool {
+        VISIBLE_STATE.load(Ordering::Relaxed)
+    }
+
+    pub fn set_widget_visible(window: &WebviewWindow, visible: bool) -> Result<(), String> {
+        VISIBLE_STATE.store(visible, Ordering::Relaxed);
+        if visible {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        } else {
+            let _ = window.hide();
+        }
         Ok(())
     }
 
@@ -229,6 +315,6 @@ mod imp {
 }
 
 pub use imp::{
-    bring_to_front_center, is_autostart_enabled, is_desktop_pinned, set_autostart_enabled,
-    set_click_through, set_desktop_pinned,
+    bring_to_front_center, is_autostart_enabled, is_desktop_pinned, is_widget_visible,
+    set_autostart_enabled, set_click_through, set_desktop_pinned, set_widget_visible,
 };

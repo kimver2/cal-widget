@@ -165,8 +165,9 @@ pub fn run() {
                 ],
             )?;
 
-            let mut tray = TrayIconBuilder::new()
+            let mut tray = TrayIconBuilder::with_id("main-tray")
                 .menu(&menu)
+                .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
                         button: MouseButton::Left,
@@ -174,10 +175,12 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        if let Some(win) = tray.app_handle().get_webview_window("main") {
-                            let _ = win.unminimize();
-                            let _ = win.show();
+                        let handle = tray.app_handle();
+                        if let Some(win) = handle.get_webview_window("main") {
+                            let _ = win32_desktop::set_click_through(&win, false);
+                            let _ = win32_desktop::set_widget_visible(&win, true);
                             let _ = win.set_focus();
+                            let _ = handle.emit("tray:click-through-changed", false);
                         }
                     }
                 })
@@ -185,33 +188,29 @@ pub fn run() {
                     "center_window" => {
                         if let Some(win) = app.get_webview_window("main") {
                             let _ = win32_desktop::bring_to_front_center(&win);
-                            let _ = win.emit("tray:click-through-changed", false);
+                            let _ = app.emit("tray:click-through-changed", false);
+                            let _ = app.emit("tray:pin-changed", false);
                         }
                     }
                     "toggle_show" => {
                         if let Some(win) = app.get_webview_window("main") {
-                            let visible = win.is_visible().unwrap_or(true);
-                            if visible {
-                                let _ = win.hide();
-                            } else {
-                                let _ = win.unminimize();
-                                let _ = win.show();
-                                let _ = win.set_focus();
-                            }
+                            let next = !win32_desktop::is_widget_visible();
+                            let _ = win32_desktop::set_widget_visible(&win, next);
                         }
                     }
                     "toggle_pin" => {
                         if let Some(win) = app.get_webview_window("main") {
                             let next = !win32_desktop::is_desktop_pinned();
                             let _ = win32_desktop::set_desktop_pinned(&win, next);
-                            let _ = win.emit("tray:pin-changed", next);
+                            let _ = app.emit("tray:pin-changed", next);
                         }
                     }
                     "unlock" => {
                         if let Some(win) = app.get_webview_window("main") {
                             let _ = win32_desktop::set_click_through(&win, false);
-                            let _ = win.show();
-                            let _ = win.emit("tray:click-through-changed", false);
+                            let _ = win32_desktop::set_widget_visible(&win, true);
+                            let _ = win.set_focus();
+                            let _ = app.emit("tray:click-through-changed", false);
                         }
                     }
                     "toggle_autostart" => {
@@ -219,9 +218,7 @@ pub fn run() {
                         let next = !current;
                         if win32_desktop::set_autostart_enabled(next).is_ok() {
                             let _ = write_autostart_pref(app, next);
-                            if let Some(win) = app.get_webview_window("main") {
-                                let _ = win.emit("tray:autostart-changed", next);
-                            }
+                            let _ = app.emit("tray:autostart-changed", next);
                         }
                     }
                     "quit" => {
@@ -234,7 +231,8 @@ pub fn run() {
                 tray = tray.icon(icon.clone());
             }
 
-            tray.build(app)?;
+            let tray_icon = tray.build(app)?;
+            app.manage(tray_icon);
 
             Ok(())
         })
