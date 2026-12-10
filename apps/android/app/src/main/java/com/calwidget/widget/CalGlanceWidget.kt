@@ -1,19 +1,22 @@
 package com.calwidget.widget
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.actionParametersOf
-import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
@@ -113,6 +116,7 @@ private fun CalWidgetContent(
     calendarMap: Map<String, CalendarEntity>,
     events: List<EventEntity>,
 ) {
+    val context = LocalContext.current
     val size = LocalSize.current
     val showMonthGrid = size.height >= 190.dp && size.width >= 220.dp
     val isFullScreen = size.height >= 440.dp
@@ -143,7 +147,7 @@ private fun CalWidgetContent(
                 text = headerLabel,
                 modifier = GlanceModifier
                     .defaultWeight()
-                    .clickable(actionStartActivity<MainActivity>()),
+                    .clickable(actionStartActivity(buildOpenDateIntent(context, today.toString()))),
                 style = TextStyle(
                     color = ColorProvider(Color(0xFFF8FAFC)),
                     fontSize = if (isFullScreen) 19.sp else 16.sp,
@@ -165,7 +169,11 @@ private fun CalWidgetContent(
                 text = "+",
                 modifier = GlanceModifier
                     .padding(horizontal = 6.dp, vertical = 2.dp)
-                    .clickable(actionStartActivity<MainActivity>()),
+                    .clickable(
+                        actionStartActivity(
+                            buildOpenDateIntent(context, today.toString(), openCreate = true)
+                        )
+                    ),
                 style = TextStyle(
                     color = ColorProvider(Color(0xFF60A5FA)),
                     fontSize = 20.sp,
@@ -231,6 +239,7 @@ private fun FullMonthGrid(
     isFullScreen: Boolean,
     modifier: GlanceModifier = GlanceModifier,
 ) {
+    val context = LocalContext.current
     // Glance 컨테이너 직접 자식 수 제한(<= 10) 준수: 주 Row 최대 6개, 각 주 Row에 셀 Box 7개
     Column(modifier = modifier) {
         weeks.forEach { week ->
@@ -272,7 +281,7 @@ private fun FullMonthGrid(
                                 .background(cellBg)
                                 .cornerRadius(6.dp)
                                 .padding(horizontal = 2.dp, vertical = 2.dp)
-                                .clickable(actionStartActivity<MainActivity>()),
+                                .clickable(actionStartActivity(buildOpenDateIntent(context, cell.dateKey))),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
@@ -356,12 +365,17 @@ private fun FullMonthGrid(
 
 @Composable
 private fun CompactEventList(events: List<EventEntity>, maxEvents: Int) {
+    val context = LocalContext.current
     if (events.isEmpty()) {
         Text(
             text = "등록된 일정/메모가 없습니다. 탭하여 추가하세요.",
             modifier = GlanceModifier
                 .fillMaxWidth()
-                .clickable(actionStartActivity<MainActivity>()),
+                .clickable(
+                    actionStartActivity(
+                        buildOpenDateIntent(context, LocalDate.now().toString(), openCreate = true)
+                    )
+                ),
             style = TextStyle(
                 color = ColorProvider(Color(0xFFA0AEC0)),
                 fontSize = 11.sp
@@ -399,7 +413,7 @@ private fun CompactEventList(events: List<EventEntity>, maxEvents: Int) {
                     text = "$timePrefix${ev.title}$locationSuffix",
                     modifier = GlanceModifier
                         .defaultWeight()
-                        .clickable(actionStartActivity<MainActivity>()),
+                        .clickable(actionStartActivity(buildOpenDateIntent(context, ev.startAt.take(10)))),
                     style = TextStyle(
                         color = ColorProvider(
                             if (ev.isCompleted) Color(0xFF718096) else Color(0xFFE2E8F0)
@@ -410,6 +424,19 @@ private fun CompactEventList(events: List<EventEntity>, maxEvents: Int) {
                 )
             }
         }
+    }
+}
+
+private fun buildOpenDateIntent(context: Context, dateKey: String, openCreate: Boolean = false): Intent {
+    val host = if (openCreate) "create" else "date"
+    return Intent(context, MainActivity::class.java).apply {
+        action = Intent.ACTION_VIEW
+        data = Uri.parse("calwidget://$host/$dateKey")
+        putExtra(MainActivity.EXTRA_SELECTED_DATE, dateKey)
+        if (openCreate) {
+            putExtra(MainActivity.EXTRA_OPEN_CREATE, true)
+        }
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
     }
 }
 

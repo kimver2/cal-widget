@@ -65,7 +65,32 @@ private val CalDarkColors = darkColorScheme(
 )
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_SELECTED_DATE = "selected_date"
+        const val EXTRA_OPEN_CREATE = "open_create_event"
+    }
+
     private lateinit var repo: SupabaseSyncRepository
+    private val requestedDateState = mutableStateOf<String?>(null)
+    private val requestedOpenCreateState = mutableStateOf(false)
+
+    private fun handleWidgetLaunchIntent(intent: Intent?) {
+        if (intent == null) return
+        val dataUri = intent.data
+        val dateFromExtra = intent.getStringExtra(EXTRA_SELECTED_DATE)
+        val dateFromUri = if (dataUri?.scheme == "calwidget" && (dataUri.host == "date" || dataUri.host == "create")) {
+            dataUri.lastPathSegment
+        } else {
+            null
+        }
+        val resolvedDate = dateFromExtra ?: dateFromUri
+        if (!resolvedDate.isNullOrBlank()) {
+            requestedDateState.value = resolvedDate
+        }
+        if (intent.getBooleanExtra(EXTRA_OPEN_CREATE, false) || dataUri?.host == "create") {
+            requestedOpenCreateState.value = true
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -75,9 +100,19 @@ class MainActivity : ComponentActivity() {
         val db = CalDatabase.getInstance(applicationContext)
         repo = SupabaseSyncRepository(applicationContext)
         repo.handleDeeplinks(intent)
+        handleWidgetLaunchIntent(intent)
 
         setContent {
-            CalWidgetApp(db = db, repo = repo) {
+            CalWidgetApp(
+                db = db,
+                repo = repo,
+                requestedDateKey = requestedDateState.value,
+                requestedOpenCreate = requestedOpenCreateState.value,
+                onConsumeWidgetRequest = {
+                    requestedDateState.value = null
+                    requestedOpenCreateState.value = false
+                }
+            ) {
                 CalGlanceWidget().updateAll(applicationContext)
             }
         }
@@ -89,6 +124,7 @@ class MainActivity : ComponentActivity() {
         if (::repo.isInitialized) {
             repo.handleDeeplinks(intent)
         }
+        handleWidgetLaunchIntent(intent)
     }
 }
 
@@ -97,6 +133,9 @@ class MainActivity : ComponentActivity() {
 private fun CalWidgetApp(
     db: CalDatabase,
     repo: SupabaseSyncRepository,
+    requestedDateKey: String?,
+    requestedOpenCreate: Boolean,
+    onConsumeWidgetRequest: () -> Unit,
     onWidgetRefresh: suspend () -> Unit,
 ) {
     val context = LocalContext.current
@@ -117,6 +156,9 @@ private fun CalWidgetApp(
         CalCompanionScreen(
             db = db,
             repo = repo,
+            requestedDateKey = requestedDateKey,
+            requestedOpenCreate = requestedOpenCreate,
+            onConsumeWidgetRequest = onConsumeWidgetRequest,
             themeMode = themeMode,
             firstDayOfWeek = firstDayOfWeek,
             showHolidays = showHolidays,
@@ -147,6 +189,9 @@ private fun CalWidgetApp(
 private fun CalCompanionScreen(
     db: CalDatabase,
     repo: SupabaseSyncRepository,
+    requestedDateKey: String?,
+    requestedOpenCreate: Boolean,
+    onConsumeWidgetRequest: () -> Unit,
     themeMode: String,
     firstDayOfWeek: Int,
     showHolidays: Boolean,
@@ -179,6 +224,24 @@ private fun CalCompanionScreen(
 
     LaunchedEffect(Unit) {
         repo.ensureDefaultLocalCalendar()
+    }
+
+    LaunchedEffect(requestedDateKey, requestedOpenCreate) {
+        if (requestedDateKey != null || requestedOpenCreate) {
+            val parsedDate = requestedDateKey?.let {
+                runCatching { LocalDate.parse(it) }.getOrNull()
+            }
+            if (parsedDate != null) {
+                selectedDate = parsedDate
+                currentMonth = YearMonth.from(parsedDate)
+            }
+            activeTab = 0
+            if (requestedOpenCreate) {
+                editingEvent = null
+                createForDate = parsedDate ?: selectedDate
+            }
+            onConsumeWidgetRequest()
+        }
     }
 
     LaunchedEffect(sessionStatus) {
