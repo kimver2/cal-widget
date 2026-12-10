@@ -6,11 +6,15 @@ import {
   buildRRule,
   classifyAttachmentUrl,
   isAttachmentExpired,
+  MEETING_PRESETS,
+  parseMeetingDescription,
   parseRRule,
+  serializeMeetingDescription,
   type Calendar,
   type CalendarEvent,
   type CalendarMember,
   type EventAttachment,
+  type MeetingPreset,
   type Profile,
   type RRuleFreq,
   type UserPreferences,
@@ -29,7 +33,12 @@ export interface PendingAttachmentsPayload {
 }
 
 export type EventSaveAction =
-  | { kind: 'create'; event: CalendarEvent; pendingAttachments?: PendingAttachmentsPayload }
+  | {
+      kind: 'create';
+      event: CalendarEvent;
+      pendingAttachments?: PendingAttachmentsPayload;
+      shareWithUserIds?: string[];
+    }
   | { kind: 'update'; event: CalendarEvent }
   | {
       kind: 'create_exception';
@@ -307,13 +316,62 @@ export function EventDetailModal({
   const [showMapPreview, setShowMapPreview] = useState(false);
   const [previewQuery, setPreviewQuery] = useState(locationQuery.trim());
 
+  const initialParsedMeeting = useMemo(
+    () => parseMeetingDescription(initialEvent?.description ?? ''),
+    [initialEvent?.description]
+  );
+
   const [colorOverride, setColorOverride] = useState<string | null>(
     initialEvent?.color_override ?? null
   );
   const [isCompleted, setIsCompleted] = useState(initialEvent?.is_completed ?? false);
   const [isLunar, setIsLunar] = useState(initialEvent?.is_lunar ?? false);
-  const [description, setDescription] = useState(initialEvent?.description ?? '');
+  const [clientName, setClientName] = useState(initialParsedMeeting.meta.clientName);
+  const [clientPhone, setClientPhone] = useState(initialParsedMeeting.meta.clientPhone);
+  const [propertyInfo, setPropertyInfo] = useState(initialParsedMeeting.meta.propertyInfo);
+  const [showClientMeta, setShowClientMeta] = useState(() =>
+    Boolean(
+      initialParsedMeeting.meta.clientName ||
+        initialParsedMeeting.meta.clientPhone ||
+        initialParsedMeeting.meta.propertyInfo
+    )
+  );
+  const [description, setDescription] = useState(initialParsedMeeting.body);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [createShareUsers, setCreateShareUsers] = useState<Profile[]>([]);
+  const [createShareUserIds, setCreateShareUserIds] = useState<Set<string>>(new Set());
+  const [phoneCopied, setPhoneCopied] = useState(false);
+
+  useEffect(() => {
+    if (mode !== 'create' || !userId) return;
+    let cancelled = false;
+    void listRegisteredUsers()
+      .then((list) => {
+        if (!cancelled) {
+          setCreateShareUsers(list.filter((u) => u.id !== userId));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, userId]);
+
+  const applyMeetingPreset = (preset: MeetingPreset) => {
+    setIsAllDay(false);
+    const startMins = parseHhmmToMinutes(startTime);
+    const totalEndMins = startMins + preset.durationMinutes;
+    const dayOffset = Math.floor(totalEndMins / 1440);
+    setEndDate(dayOffset > 0 ? addDaysToDateKey(startDate, dayOffset) : startDate);
+    setEndTime(minutesToHhmm(totalEndMins));
+
+    const trimmedTitle = title.trim();
+    const stripped = trimmedTitle.replace(/^\[(고객미팅|임장|계약|상담)\]\s*/, '');
+    setTitle(`${preset.titlePrefix}${stripped}`);
+    setColorOverride(preset.color);
+    setReminderMinutes(preset.reminderMinutes);
+    setShowClientMeta(true);
+  };
   const [showSharePanel, setShowSharePanel] = useState(false);
   const [shareUsers, setShareUsers] = useState<Profile[]>([]);
   const [shareSelectedIds, setShareSelectedIds] = useState<Set<string>>(new Set());
@@ -512,6 +570,10 @@ export function EventDetailModal({
 
     const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Seoul';
     const nowIso = new Date().toISOString();
+    const finalDescription = serializeMeetingDescription(
+      { clientName, clientPhone, propertyInfo },
+      description
+    );
 
     setIsSaving(true);
     try {
@@ -525,7 +587,7 @@ export function EventDetailModal({
           endAt: nextEndAt,
           isAllDay,
           timezone: isAllDay ? 'UTC' : localTz,
-          description: description.trim(),
+          description: finalDescription,
           location: normalizedLocation,
           locationAddress: null,
           locationLat: null,
@@ -544,6 +606,8 @@ export function EventDetailModal({
             pendingFiles.length > 0 || pendingLinks.length > 0
               ? { files: pendingFiles, links: pendingLinks }
               : undefined,
+          shareWithUserIds:
+            createShareUserIds.size > 0 ? Array.from(createShareUserIds) : undefined,
         });
       } else if (initialEvent) {
         if (isRecurringMaster && editScope === 'this_occurrence' && occurrenceStart) {
@@ -556,7 +620,7 @@ export function EventDetailModal({
             endAt: nextEndAt,
             isAllDay,
             timezone: isAllDay ? 'UTC' : localTz,
-            description: description.trim(),
+            description: finalDescription,
             location: normalizedLocation,
             locationAddress: null,
             locationLat: null,
@@ -588,7 +652,7 @@ export function EventDetailModal({
             end_at: nextEndAt,
             is_all_day: isAllDay,
             timezone: isAllDay ? 'UTC' : localTz,
-            description: description.trim(),
+            description: finalDescription,
             location: normalizedLocation,
             location_address: null,
             location_lat: null,
@@ -662,6 +726,24 @@ export function EventDetailModal({
         )}
 
         <form className="detail-form" onSubmit={(e) => void handleSubmit(e)}>
+          {mode === 'create' && !isReadOnly && (
+            <div className="form-section">
+              <span className="field-label">미팅 빠른 템플릿</span>
+              <div className="meeting-preset-row">
+                {MEETING_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className="chip-btn"
+                    onClick={() => applyMeetingPreset(preset)}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="form-row">
             <label className="field-label" htmlFor="event-title-input">
               제목
@@ -1231,6 +1313,61 @@ export function EventDetailModal({
             )}
           </div>
 
+          <div className="form-section client-meta-box">
+            <div className="inline-input" style={{ justifyContent: 'space-between' }}>
+              <span className="field-label">고객·매물 정보 (부동산 미팅)</span>
+              <button
+                type="button"
+                className="chip-btn"
+                onClick={() => setShowClientMeta((s) => !s)}
+              >
+                {showClientMeta ? '접기' : '입력하기'}
+              </button>
+            </div>
+            {showClientMeta && (
+              <div className="detail-form">
+                <div className="form-grid-2">
+                  <input
+                    type="text"
+                    value={clientName}
+                    onChange={(e) => setClientName(e.target.value)}
+                    placeholder="고객명 (예: 김OO 님)"
+                    disabled={isReadOnly}
+                  />
+                  <div className="inline-input">
+                    <input
+                      type="text"
+                      value={clientPhone}
+                      onChange={(e) => setClientPhone(e.target.value)}
+                      placeholder="연락처 (010-...)"
+                      disabled={isReadOnly}
+                    />
+                    {clientPhone.trim() && (
+                      <button
+                        type="button"
+                        className="chip-btn"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(clientPhone.trim());
+                          setPhoneCopied(true);
+                          window.setTimeout(() => setPhoneCopied(false), 1500);
+                        }}
+                      >
+                        {phoneCopied ? '복사됨' : '복사'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={propertyInfo}
+                  onChange={(e) => setPropertyInfo(e.target.value)}
+                  placeholder="매물명 / 동·호수 (예: 반포자이 101동 1202호)"
+                  disabled={isReadOnly}
+                />
+              </div>
+            )}
+          </div>
+
           <div className="form-row">
             <label className="field-label" htmlFor="event-desc-input">
               메모 / 설명
@@ -1244,6 +1381,34 @@ export function EventDetailModal({
               disabled={isReadOnly}
             />
           </div>
+
+          {mode === 'create' && userId && !isReadOnly && createShareUsers.length > 0 && (
+            <div className="form-section share-card">
+              <span className="field-label">저장 시 바로 공유 (선택)</span>
+              <div className="chip-row">
+                {createShareUsers.map((u) => {
+                  const checked = createShareUserIds.has(u.id);
+                  return (
+                    <label key={u.id} className="checkbox-inline">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          setCreateShareUserIds((prev) => {
+                            const next = new Set(prev);
+                            if (e.target.checked) next.add(u.id);
+                            else next.delete(u.id);
+                            return next;
+                          });
+                        }}
+                      />
+                      <span>{u.display_name || u.email || u.id.slice(0, 8)}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {mode === 'edit' && initialEvent && userId && (
             <div className="form-section share-card">

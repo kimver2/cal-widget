@@ -3,6 +3,7 @@ import {
   activeRecords,
   buildBabyMilestonesAndVaccines,
   buildCalendarEvent,
+  buildMapLinks,
   buildMonthGrid,
   buildQuickMemoEvent,
   classifyAttachmentUrl,
@@ -12,6 +13,7 @@ import {
   getLunarDate,
   isAttachmentExpired,
   mergeDeltaRecords,
+  parseQuickEventInput,
   resolveEventColor,
   shouldApplyRemoteRecord,
   toLocalDateKey,
@@ -40,6 +42,7 @@ import {
   fetchEventsForCalendar,
   fetchUserPreferences,
   listMyPendingInvitations,
+  shareEventToUsers,
   signInWithEmail,
   signInWithGoogle,
   signOut,
@@ -310,6 +313,13 @@ export function App() {
   } | null>(null);
   const [updateStatusText, setUpdateStatusText] = useState<string | null>(null);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
+  const lastUpdateCheckSuccessRef = useRef(false);
+  const lastAutoCheckMsRef = useRef(0);
+
+  // Quick one-line natural language input & upcoming event countdown
+  const [quickInput, setQuickInput] = useState('');
+  const quickInputRef = useRef<HTMLInputElement | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
 
   useEffect(() => {
     localStorage.setItem(LOCAL_EVENTS_KEY, JSON.stringify(events));
@@ -984,6 +994,9 @@ export function App() {
         const saved = await upsertEvent(target);
         target = saved;
         setEvents((prev) => mergeDeltaRecords(prev, [saved]));
+        if (action.kind === 'create' && action.shareWithUserIds && action.shareWithUserIds.length > 0) {
+          await shareEventToUsers(saved.id, action.shareWithUserIds).catch(console.error);
+        }
       } catch (err) {
         console.error('Failed to save event:', err);
       }
@@ -1142,6 +1155,7 @@ export function App() {
 
   const runUpdateCheck = useCallback(
     async (silentIfLatest: boolean) => {
+      lastAutoCheckMsRef.current = Date.now();
       setIsCheckingUpdate(true);
       if (!silentIfLatest) {
         setUpdateStatusText('새 버전 확인 중...');
@@ -1154,6 +1168,7 @@ export function App() {
           }
           return;
         }
+        lastUpdateCheckSuccessRef.current = true;
         if (result.update_available) {
           await applyPendingUpdate(result);
         } else if (!silentIfLatest) {
@@ -1177,11 +1192,139 @@ export function App() {
   );
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
+    const t1 = window.setTimeout(() => {
       void runUpdateCheck(true);
-    }, 3000);
-    return () => window.clearTimeout(timer);
+    }, 1500);
+    const t2 = window.setTimeout(() => {
+      if (!lastUpdateCheckSuccessRef.current) void runUpdateCheck(true);
+    }, 15000);
+    const t3 = window.setTimeout(() => {
+      if (!lastUpdateCheckSuccessRef.current) void runUpdateCheck(true);
+    }, 45000);
+    const onWake = () => {
+      if (Date.now() - lastAutoCheckMsRef.current > 10 * 60_000) {
+        void runUpdateCheck(true);
+      }
+    };
+    window.addEventListener('online', onWake);
+    window.addEventListener('focus', onWake);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
+      window.removeEventListener('online', onWake);
+      window.removeEventListener('focus', onWake);
+    };
   }, [runUpdateCheck]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        quickInputRef.current?.focus();
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        quickInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const quickParsedPreview = useMemo(() => parseQuickEventInput(quickInput), [quickInput]);
+
+  const handleQuickAddSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseQuickEventInput(quickInput);
+    if (!parsed) return;
+
+    const targetCal = primaryWritableCalendar ?? createLocalDefaultCalendar();
+    const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Seoul';
+    const nowIso = new Date().toISOString();
+
+    const startAt = parsed.isAllDay
+      ? `${parsed.dateKey}T00:00:00.000Z`
+      : new Date(`${parsed.dateKey}T${parsed.startTime}`).toISOString();
+    const endAt = parsed.isAllDay
+      ? `${parsed.dateKey}T23:59:59.999Z`
+      : new Date(`${parsed.dateKey}T${parsed.endTime}`).toISOString();
+
+    const created = buildCalendarEvent({
+      id: crypto.randomUUID(),
+      calendarId: targetCal.id,
+      userId: userId ?? 'local',
+      title: parsed.title,
+      startAt,
+      endAt,
+      isAllDay: parsed.isAllDay,
+      timezone: parsed.isAllDay ? 'UTC' : localTz,
+      colorOverride: parsed.colorOverride,
+      reminderMinutes: parsed.reminderMinutes,
+      nowIso,
+    });
+
+    setEvents((prev) => mergeDeltaRecords(prev, [created]));
+    setQuickInput('');
+
+    if (userId) {
+      try {
+        const saved = await upsertEvent(created);
+        setEvents((prev) => mergeDeltaRecords(prev, [saved]));
+      } catch (err) {
+        console.error('Failed to sync quick event:', err);
+      }
+    }
+  };
+
+  const nextUpcomingEvent = useMemo(() => {
+    const todayKey = toLocalDateKey(new Date(nowTick));
+    const todayOccs = visibleEventsByDate.get(todayKey) ?? [];
+    const upcoming = todayOccs
+      .filter((occ) => !occ.event.is_all_day && !occ.event.is_completed)
+      .map((occ) => ({
+        occ,
+        startMs: Date.parse(occ.occurrenceStart),
+        endMs: Date.parse(occ.occurrenceEnd),
+      }))
+      .filter((item) => !Number.isNaN(item.startMs) && item.endMs >= nowTick)
+      .sort((a, b) => a.startMs - b.startMs);
+
+    const first = upcoming[0];
+    if (!first) return null;
+    const diffMins = Math.round((first.startMs - nowTick) / 60_000);
+    const d = new Date(first.startMs);
+    const h24 = d.getHours();
+    const period = h24 < 12 ? '오전' : '오후';
+    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+    const timeLabel = `${period} ${h12}:${String(d.getMinutes()).padStart(2, '0')}`;
+    const countdownLabel =
+      diffMins <= 0
+        ? '진행 중'
+        : diffMins < 60
+          ? `${diffMins}분 후`
+          : `${Math.floor(diffMins / 60)}시간 ${diffMins % 60}분 후`;
+    const loc = [first.occ.event.location, first.occ.event.location_address]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    const mapUrl = loc ? (buildMapLinks(first.occ.event)?.googleMaps ?? null) : null;
+    return {
+      occ: first.occ,
+      dateKey: todayKey,
+      timeLabel,
+      countdownLabel,
+      mapUrl,
+    };
+  }, [visibleEventsByDate, nowTick]);
 
   const handleToggleCalendarVisibility = async (cal: Calendar) => {
     const nowIso = new Date().toISOString();
@@ -1474,6 +1617,65 @@ export function App() {
         onOpenShareModal={(cal) => setShareTargetCalendar(cal)}
         onOpenJoinModal={() => setShowJoinModal(true)}
       />
+
+      <form className="quick-add-bar" onSubmit={(e) => void handleQuickAddSubmit(e)}>
+        <input
+          ref={quickInputRef}
+          type="text"
+          value={quickInput}
+          onChange={(e) => setQuickInput(e.target.value)}
+          placeholder="빠른 일정 입력 (예: 내일 오후 2시 반 반포자이 고객미팅 · 단축키 N)"
+        />
+        {quickParsedPreview && (
+          <span className="quick-add-preview tabular-num">
+            {quickParsedPreview.dateKey}
+            {quickParsedPreview.isAllDay
+              ? ' · 종일'
+              : ` · ${quickParsedPreview.startTime}~${quickParsedPreview.endTime}`}
+          </span>
+        )}
+        <button type="submit" className="primary-btn" disabled={!quickInput.trim()}>
+          빠른 등록
+        </button>
+      </form>
+
+      {nextUpcomingEvent && (
+        <div className="next-event-bar">
+          <div className="next-event-info tabular-num">
+            <span className="cal-badge">다음 일정</span>
+            <strong>{nextUpcomingEvent.timeLabel}</strong>
+            <span className="next-event-title">{nextUpcomingEvent.occ.event.title}</span>
+            <span className="field-hint">({nextUpcomingEvent.countdownLabel})</span>
+          </div>
+          <div className="next-event-actions">
+            {nextUpcomingEvent.mapUrl && (
+              <a
+                className="map-open-link"
+                href={nextUpcomingEvent.mapUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                지도
+              </a>
+            )}
+            <button
+              type="button"
+              className="chip-btn"
+              onClick={() =>
+                setDetailModal({
+                  mode: 'edit',
+                  initialDateKey: nextUpcomingEvent.dateKey,
+                  initialEvent: nextUpcomingEvent.occ.event,
+                  occurrenceStart: nextUpcomingEvent.occ.occurrenceStart,
+                  isRecurringInstance: nextUpcomingEvent.occ.isRecurringInstance,
+                })
+              }
+            >
+              상세
+            </button>
+          </div>
+        </div>
+      )}
 
       {locked && (
         <div className="lock-notice-banner">

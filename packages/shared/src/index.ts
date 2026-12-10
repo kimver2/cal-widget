@@ -6,3 +6,5 @@ export * from './reminders.ts';
 export * from './koreanCalendar.ts';
 export * from './attachments.ts';
 export * from './baby.ts';
+export * from './meeting.ts';
+export * from './quickParse.ts';

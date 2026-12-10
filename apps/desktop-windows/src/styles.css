@@ -1089,3 +1089,285 @@ button.danger-btn {
   font-size: 11px;
   text-align: center;
 }
+
+.tabular-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Quick one-line add bar & Next upcoming event bar */
+.quick-add-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--divider);
+}
+
+.quick-add-bar input[type='text'] {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--input-border);
+  background: var(--input-bg);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.quick-add-preview {
+  font-size: 11px;
+  color: var(--accent);
+  background: rgba(37, 99, 235, 0.12);
+  border: 1px solid rgba(37, 99, 235, 0.3);
+  border-radius: 6px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.next-event-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  margin-top: 6px;
+  border-radius: 8px;
+  background: var(--surface-bg);
+  border: 1px solid var(--divider);
+  font-size: 12px;
+}
+
+.next-event-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.next-event-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.next-event-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* Meeting Presets & Client Meta */
+.meeting-preset-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.client-meta-box,
+.share-card {
+  background: var(--surface-bg);
+  border: 1px solid var(--divider);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.member-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--input-bg);
+  border: 1px solid var(--divider);
+}
+
+.member-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.member-name {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* Baby Care 2-Column Dashboard */
+.baby-modal {
+  width: min(760px, 96vw);
+  max-height: 90vh;
+}
+
+.baby-modal-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.baby-grid {
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr;
+  gap: 12px;
+  min-height: 0;
+}
+
+.baby-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.baby-card {
+  background: var(--surface-bg);
+  border: 1px solid var(--divider);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.baby-card input[type='text'],
+.baby-card input[type='number'],
+.baby-card input[type='date'],
+.baby-card select {
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--input-border);
+  background: var(--input-bg);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.baby-status-card {
+  border-color: rgba(37, 99, 235, 0.35);
+  background: rgba(37, 99, 235, 0.08);
+}
+
+.baby-card-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.baby-profile-title {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.baby-profile-form {
+  display: grid;
+  grid-template-columns: 1fr 72px 132px auto;
+  gap: 6px;
+}
+
+.baby-status-line {
+  font-size: 12px;
+}
+
+.baby-sleep-active {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.baby-time-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.baby-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.baby-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.baby-stat-box {
+  background: var(--input-bg);
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  padding: 8px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.baby-stat-box strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.baby-timeline-card {
+  flex: 1;
+  min-height: 220px;
+}
+
+.baby-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.baby-log-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--input-bg);
+  border: 1px solid var(--divider);
+}
+
+.baby-log-bar {
+  width: 3px;
+  height: 24px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.baby-log-time {
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.baby-log-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.baby-log-title {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.baby-empty-hint {
+  text-align: center;
+  padding: 24px 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
