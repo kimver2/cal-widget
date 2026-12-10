@@ -879,6 +879,30 @@ private fun CalCompanionScreen(
                     onWidgetRefresh()
                 }
             },
+            onSaveWithPhotos = { saved, pendingPhotos ->
+                createForDate = null
+                editingEvent = null
+                scope.launch {
+                    repo.upsertLocalAndPush(saved)
+                    if (pendingPhotos.isNotEmpty() && repo.currentUserId() != null) {
+                        var failedCount = 0
+                        for ((bytes, name) in pendingPhotos) {
+                            repo.uploadPhotoAttachment(saved.calendarId, saved.id, bytes, name)
+                                .onFailure { failedCount += 1 }
+                        }
+                        if (failedCount > 0) {
+                            snackbarHostState.showSnackbar("일정은 저장되었으나 사진 ${failedCount}건 업로드에 실패했습니다.")
+                        }
+                    }
+                    onWidgetRefresh()
+                }
+            },
+            onLoadAttachments = { eventId -> repo.fetchEventAttachments(eventId) },
+            onDownloadAttachmentBytes = { storagePath -> repo.downloadAttachmentBytes(storagePath) },
+            onUploadPhoto = { calendarId, eventId, bytes, title ->
+                repo.uploadPhotoAttachment(calendarId, eventId, bytes, title)
+            },
+            onDeleteAttachment = { att -> repo.deleteAttachment(att) },
             onDelete = { target ->
                 createForDate = null
                 editingEvent = null

@@ -116,6 +116,40 @@ private data class DayHighlightUpsertPayload(
     @SerialName("deleted_at") val deletedAt: String? = null,
 )
 
+@Serializable
+data class EventAttachmentRemote(
+    val id: String,
+    @SerialName("event_id") val eventId: String,
+    @SerialName("calendar_id") val calendarId: String,
+    @SerialName("uploaded_by") val uploadedBy: String,
+    val kind: String = "photo",
+    @SerialName("storage_path") val storagePath: String? = null,
+    @SerialName("external_url") val externalUrl: String? = null,
+    val title: String? = null,
+    @SerialName("mime_type") val mimeType: String? = null,
+    @SerialName("file_size_bytes") val fileSizeBytes: Long? = null,
+    @SerialName("expires_at") val expiresAt: String? = null,
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("updated_at") val updatedAt: String = "",
+    @SerialName("deleted_at") val deletedAt: String? = null,
+)
+
+@Serializable
+private data class EventAttachmentInsertPayload(
+    val id: String,
+    @SerialName("event_id") val eventId: String,
+    @SerialName("calendar_id") val calendarId: String,
+    @SerialName("uploaded_by") val uploadedBy: String,
+    val kind: String = "photo",
+    @SerialName("storage_path") val storagePath: String,
+    @SerialName("external_url") val externalUrl: String? = null,
+    val title: String,
+    @SerialName("mime_type") val mimeType: String,
+    @SerialName("file_size_bytes") val fileSizeBytes: Long,
+    @SerialName("expires_at") val expiresAt: String? = null,
+    @SerialName("deleted_at") val deletedAt: String? = null,
+)
+
 class SupabaseSyncRepository(context: Context) {
     private val appContext = context.applicationContext
     private val db = CalDatabase.getInstance(appContext)
@@ -854,6 +888,176 @@ class SupabaseSyncRepository(context: Context) {
             }.getOrNull()
         }
         return trimmed
+    }
+
+    private fun isSafeStoragePath(path: String): Boolean {
+        if (path.isBlank() || path.contains("..") || path.contains('?') || path.contains('#')) return false
+        val segments = path.split('/')
+        return segments.size == 3 && segments.all { it.isNotBlank() && !it.startsWith('.') }
+    }
+
+    private fun isValidUuid(value: String): Boolean =
+        Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+            .matches(value.trim())
+
+    suspend fun fetchEventAttachments(eventId: String): List<EventAttachmentRemote> = withContext(Dispatchers.IO) {
+        val c = client ?: return@withContext emptyList()
+        c.auth.awaitInitialization()
+        if (currentUserId() == null) return@withContext emptyList()
+        runCatching {
+            val rows = c.postgrest.from("event_attachments").select {
+                filter {
+                    eq("event_id", eventId)
+                }
+            }.decodeList<EventAttachmentRemote>()
+            val now = Instant.now()
+            rows.filter { att ->
+                att.deletedAt == null && (att.expiresAt == null || runCatching {
+                    Instant.parse(att.expiresAt).isAfter(now)
+                }.getOrDefault(true))
+            }.sortedBy { it.createdAt }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun downloadAttachmentBytes(storagePath: String): ByteArray? = withContext(Dispatchers.IO) {
+        val c = client ?: return@withContext null
+        c.auth.awaitInitialization()
+        val token = c.auth.currentAccessTokenOrNull() ?: return@withContext null
+        if (!isSafeStoragePath(storagePath)) return@withContext null
+        val baseUrl = BuildConfig.SUPABASE_URL.trimEnd('/')
+        if (baseUrl.isBlank()) return@withContext null
+
+        runCatching {
+            val conn = (URL("$baseUrl/storage/v1/object/authenticated/calendar-media/$storagePath")
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15_000
+                readTimeout = 20_000
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("apikey", BuildConfig.SUPABASE_ANON_KEY)
+            }
+            try {
+                if (conn.responseCode in 200..299) {
+                    val bytes = conn.inputStream.readBytes()
+                    if (bytes.size <= 15 * 1024 * 1024) bytes else null
+                } else {
+                    null
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    suspend fun uploadPhotoAttachment(
+        calendarId: String,
+        eventId: String,
+        jpegBytes: ByteArray,
+        title: String,
+        retentionDays: Int = 90,
+    ): Result<EventAttachmentRemote> = withContext(Dispatchers.IO) {
+        runCatching {
+            val c = client ?: error("Supabase 클라이언트가 초기화되지 않았습니다.")
+            c.auth.awaitInitialization()
+            val uid = currentUserId() ?: error("로그인 후 사진을 첨부할 수 있습니다.")
+            val token = c.auth.currentAccessTokenOrNull() ?: error("인증 토큰을 확인할 수 없습니다.")
+            require(isValidUuid(calendarId) && isValidUuid(eventId)) {
+                "로컬 전용 일정이나 잘못된 ID에는 사진을 업로드할 수 없습니다."
+            }
+
+            val attachmentId = UUID.randomUUID().toString()
+            val storagePath = "${calendarId.trim()}/${eventId.trim()}/$attachmentId.jpg"
+            val baseUrl = BuildConfig.SUPABASE_URL.trimEnd('/')
+            val uploadUrl = "$baseUrl/storage/v1/object/calendar-media/$storagePath"
+
+            val conn = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("apikey", BuildConfig.SUPABASE_ANON_KEY)
+                setRequestProperty("Content-Type", "image/jpeg")
+                setRequestProperty("x-upsert", "false")
+            }
+            try {
+                conn.outputStream.use { it.write(jpegBytes) }
+                if (conn.responseCode !in 200..299) {
+                    val errText = conn.errorStream?.bufferedReader()?.readText().orEmpty()
+                    error("사진 업로드 실패 (${conn.responseCode}): $errText")
+                }
+            } finally {
+                conn.disconnect()
+            }
+
+            val expiresAt = if (retentionDays > 0) {
+                Instant.now().plusSeconds(retentionDays.toLong() * 86_400L).toString()
+            } else {
+                null
+            }
+            val payload = EventAttachmentInsertPayload(
+                id = attachmentId,
+                eventId = eventId,
+                calendarId = calendarId,
+                uploadedBy = uid,
+                kind = "photo",
+                storagePath = storagePath,
+                externalUrl = null,
+                title = title.ifBlank { "사진" },
+                mimeType = "image/jpeg",
+                fileSizeBytes = jpegBytes.size.toLong(),
+                expiresAt = expiresAt,
+                deletedAt = null,
+            )
+
+            try {
+                c.postgrest.from("event_attachments").insert(payload) {
+                    select()
+                }.decodeSingle<EventAttachmentRemote>()
+            } catch (e: Throwable) {
+                deleteStorageObjectSilent(baseUrl, token, storagePath)
+                throw e
+            }
+        }
+    }
+
+    suspend fun deleteAttachment(attachment: EventAttachmentRemote): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val c = client ?: error("Supabase 클라이언트가 초기화되지 않았습니다.")
+            c.auth.awaitInitialization()
+            val token = c.auth.currentAccessTokenOrNull()
+            val nowIso = Instant.now().toString()
+            c.postgrest.from("event_attachments").update({
+                set("deleted_at", nowIso)
+            }) {
+                filter {
+                    eq("id", attachment.id)
+                }
+            }
+            val path = attachment.storagePath
+            val baseUrl = BuildConfig.SUPABASE_URL.trimEnd('/')
+            if (attachment.kind == "photo" && !path.isNullOrBlank() && token != null && isSafeStoragePath(path)) {
+                deleteStorageObjectSilent(baseUrl, token, path)
+            }
+        }
+    }
+
+    private fun deleteStorageObjectSilent(baseUrl: String, token: String, storagePath: String) {
+        runCatching {
+            val conn = (URL("$baseUrl/storage/v1/object/calendar-media/$storagePath")
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "DELETE"
+                connectTimeout = 10_000
+                readTimeout = 10_000
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("apikey", BuildConfig.SUPABASE_ANON_KEY)
+            }
+            try {
+                conn.responseCode
+            } finally {
+                conn.disconnect()
+            }
+        }
     }
 
     companion object {
