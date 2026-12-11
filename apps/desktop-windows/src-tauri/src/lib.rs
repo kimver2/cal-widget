@@ -3,8 +3,8 @@ mod win32_desktop;
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -12,7 +12,8 @@ use tauri::{
     WindowEvent,
 };
 
-static LAST_BOUNDS_SAVE_MS: AtomicU64 = AtomicU64::new(0);
+static BOUNDS_RESTORE_READY: AtomicBool = AtomicBool::new(false);
+static BOUNDS_SAVE_GEN: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 struct WindowBounds {
@@ -118,6 +119,23 @@ fn capture_and_save_bounds(app: &AppHandle, win: &WebviewWindow) {
     );
 }
 
+fn schedule_debounced_bounds_save(app: AppHandle) {
+    if !BOUNDS_RESTORE_READY.load(Ordering::SeqCst) {
+        return;
+    }
+    let gen = BOUNDS_SAVE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        if BOUNDS_SAVE_GEN.load(Ordering::SeqCst) == gen
+            && BOUNDS_RESTORE_READY.load(Ordering::SeqCst)
+        {
+            if let Some(win) = app.get_webview_window("main") {
+                capture_and_save_bounds(&app, &win);
+            }
+        }
+    });
+}
+
 fn read_autostart_pref(app: &AppHandle) -> Option<bool> {
     let path = autostart_pref_path(app).ok()?;
     let raw = std::fs::read_to_string(path).ok()?;
@@ -215,6 +233,11 @@ async fn download_and_apply_update(
     download_url: String,
     expected_sha256: Option<String>,
 ) -> Result<(), String> {
+    if BOUNDS_RESTORE_READY.load(Ordering::SeqCst) {
+        if let Some(win) = app.get_webview_window("main") {
+            capture_and_save_bounds(&app, &win);
+        }
+    }
     tauri::async_runtime::spawn_blocking(move || {
         updater::download_and_apply_update(&app, download_url, expected_sha256)
     })
@@ -244,6 +267,9 @@ pub fn run() {
             if let Some(win) = app.get_webview_window("main") {
                 if let Some(bounds) = load_window_bounds(handle) {
                     if is_bounds_visible_on_any_monitor(&win, bounds) {
+                        let _ = win.set_position(Position::Physical(PhysicalPosition::new(
+                            bounds.x, bounds.y,
+                        )));
                         let _ = win.set_size(Size::Physical(PhysicalSize::new(
                             bounds.width,
                             bounds.height,
@@ -259,6 +285,10 @@ pub fn run() {
                 }
                 let _ = win.show();
                 let _ = win32_desktop::set_desktop_pinned(&win, true);
+                std::thread::spawn(|| {
+                    std::thread::sleep(Duration::from_millis(500));
+                    BOUNDS_RESTORE_READY.store(true, Ordering::SeqCst);
+                });
             }
 
             let center_item = MenuItem::with_id(app, "center_window", "화면 중앙으로 가져오기", true, None::<&str>)?;
@@ -356,21 +386,11 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
                 if window.label() == "main" {
-                    let now_ms = SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .map(|d| d.as_millis() as u64)
-                        .unwrap_or(0);
-                    let prev = LAST_BOUNDS_SAVE_MS.load(Ordering::Relaxed);
-                    if now_ms.saturating_sub(prev) >= 250 {
-                        LAST_BOUNDS_SAVE_MS.store(now_ms, Ordering::Relaxed);
-                        if let Some(win) = window.app_handle().get_webview_window("main") {
-                            capture_and_save_bounds(window.app_handle(), &win);
-                        }
-                    }
+                    schedule_debounced_bounds_save(window.app_handle().clone());
                 }
             }
-            WindowEvent::CloseRequested { .. } => {
-                if window.label() == "main" {
+            WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
+                if window.label() == "main" && BOUNDS_RESTORE_READY.load(Ordering::SeqCst) {
                     if let Some(win) = window.app_handle().get_webview_window("main") {
                         capture_and_save_bounds(window.app_handle(), &win);
                     }
