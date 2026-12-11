@@ -367,14 +367,13 @@ fun WeekCalendarView(
     val hmFmt = remember { DateTimeFormatter.ofPattern("HH:mm") }
     val today = LocalDate.now()
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 270.dp)
             .padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        items(weekDates, key = { it.toString() }) { day ->
+        weekDates.forEach { day ->
             val dayEvents = events
                 .filter { it.deletedAt == null && CalendarFeatures.eventLocalDate(it, zone) == day }
                 .sortedWith(compareBy<EventEntity> { !it.isAllDay }.thenBy { it.startAt })

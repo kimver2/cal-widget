@@ -159,7 +159,9 @@ fun MonthCalendarTab(
         CalendarFeatures.summarizeDayBabyCare(babyLogs, selectedDate)
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item {
+        Column(modifier = Modifier.fillMaxWidth()) {
         // 1. 상단 월 네비게이션 바
         Row(
             modifier = Modifier
@@ -531,37 +533,30 @@ fun MonthCalendarTab(
                 }
             }
         }
+        }
+        }
 
         if (selectedOccurrences.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
+            item {
                 Text(
                     text = "선택한 날짜에 일정이 없습니다. 우측 상단 '+ 일정'을 눌러 추가해 보세요.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(16.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 24.dp)
                 )
             }
         } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(selectedOccurrences, key = { "${it.event.id}-${it.dateKey}" }) { occ ->
+            items(selectedOccurrences, key = { "${it.event.id}-${it.dateKey}" }) { occ ->
                     val ev = occ.event
                     val accentColor = parseColorHex(ev.colorOverride ?: calendarMap[ev.calendarId]?.color)
                     Card(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
                             .clickable { onOpenEditEvent(ev) },
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
@@ -631,10 +626,9 @@ fun MonthCalendarTab(
                             }
                         }
                     }
-                }
-                item { Spacer(modifier = Modifier.height(72.dp)) }
             }
         }
+        item { Spacer(modifier = Modifier.height(92.dp)) }
     }
 
     if (showHighlightDialog) {
