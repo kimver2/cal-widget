@@ -735,17 +735,17 @@ class SupabaseSyncRepository(context: Context) {
         return updated
     }
 
-    suspend fun softDeleteBabyLog(log: BabyLogEntity) {
+    suspend fun softDeleteBabyLog(log: BabyLogEntity, syncRemote: Boolean = true): BabyLogEntity {
         val nowIso = Instant.now().toString()
         val deleted = log.copy(
             deletedAt = nowIso,
             updatedAt = nowIso,
         )
         babyLogDao.upsert(deleted)
-        val c = client
-        if (c != null && currentUserId() != null) {
-            runCatching { c.postgrest["baby_logs"].upsert(deleted) }
+        if (syncRemote) {
+            pushBabyLogRemote(deleted)
         }
+        return deleted
     }
 
     suspend fun uploadBabyPhoto(

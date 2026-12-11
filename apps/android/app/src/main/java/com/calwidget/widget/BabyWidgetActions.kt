@@ -101,6 +101,92 @@ class QuickDiaperWidgetAction : ActionCallback {
     }
 }
 
+class QuickBathWidgetAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters,
+    ) {
+        val appContext = context.applicationContext
+        val repo = SupabaseSyncRepository(appContext)
+        repo.ensureDefaultBabyProfile()
+        val profile = CalDatabase.getInstance(appContext).babyProfileDao().getActiveProfilesSnapshot().firstOrNull()
+        val saved = repo.addBabyLog(
+            category = "bath",
+            babyId = profile?.id,
+            syncRemote = false,
+        )
+        refreshBabyWidgetNow(appContext, glanceId)
+        repo.pushBabyLogRemote(saved)
+        SyncWorker.enqueueImmediate(appContext)
+        CalGlanceWidget().updateAll(appContext)
+    }
+}
+
+class QuickFoodWidgetAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters,
+    ) {
+        val appContext = context.applicationContext
+        val repo = SupabaseSyncRepository(appContext)
+        repo.ensureDefaultBabyProfile()
+        val profile = CalDatabase.getInstance(appContext).babyProfileDao().getActiveProfilesSnapshot().firstOrNull()
+        val saved = repo.addBabyLog(
+            category = "food",
+            babyId = profile?.id,
+            foodText = "이유식",
+            syncRemote = false,
+        )
+        refreshBabyWidgetNow(appContext, glanceId)
+        repo.pushBabyLogRemote(saved)
+        SyncWorker.enqueueImmediate(appContext)
+        CalGlanceWidget().updateAll(appContext)
+    }
+}
+
+class QuickMedicineWidgetAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters,
+    ) {
+        val appContext = context.applicationContext
+        val repo = SupabaseSyncRepository(appContext)
+        repo.ensureDefaultBabyProfile()
+        val profile = CalDatabase.getInstance(appContext).babyProfileDao().getActiveProfilesSnapshot().firstOrNull()
+        val saved = repo.addBabyLog(
+            category = "medicine",
+            babyId = profile?.id,
+            memo = "해열제",
+            syncRemote = false,
+        )
+        refreshBabyWidgetNow(appContext, glanceId)
+        repo.pushBabyLogRemote(saved)
+        SyncWorker.enqueueImmediate(appContext)
+        CalGlanceWidget().updateAll(appContext)
+    }
+}
+
+class UndoLatestBabyLogWidgetAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters,
+    ) {
+        val appContext = context.applicationContext
+        val db = CalDatabase.getInstance(appContext)
+        val latest = db.babyLogDao().getActiveLogsSnapshot(limit = 1).firstOrNull() ?: return
+        val repo = SupabaseSyncRepository(appContext)
+        val deleted = repo.softDeleteBabyLog(latest, syncRemote = false)
+        refreshBabyWidgetNow(appContext, glanceId)
+        repo.pushBabyLogRemote(deleted)
+        SyncWorker.enqueueImmediate(appContext)
+        CalGlanceWidget().updateAll(appContext)
+    }
+}
+
 class RefreshBabyWidgetAction : ActionCallback {
     override suspend fun onAction(
         context: Context,

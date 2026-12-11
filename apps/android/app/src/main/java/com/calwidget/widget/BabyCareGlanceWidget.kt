@@ -124,6 +124,7 @@ class BabyCareGlanceWidget : GlanceAppWidget() {
                 customWakeWindowMins = reminderSettings.wakeWindowMins,
             )
             val statusLine = buildBabyStatusLine(latestFeed, activeSleep, latestSleep, predictions, zone)
+            val recentLogs = logs.filter { it.deletedAt == null }.take(3)
 
             BabyWidgetContent(
                 babyName = babyName,
@@ -137,6 +138,8 @@ class BabyCareGlanceWidget : GlanceAppWidget() {
                 isSleeping = activeSleep != null,
                 activeSleepMins = activeSleepMins,
                 statusLine = statusLine,
+                recentLogs = recentLogs,
+                zone = zone,
             )
         }
     }
@@ -155,6 +158,8 @@ private fun BabyWidgetContent(
     isSleeping: Boolean,
     activeSleepMins: Long,
     statusLine: String,
+    recentLogs: List<BabyLogEntity>,
+    zone: ZoneId,
 ) {
     val context = LocalContext.current
     val openBabyTabIntent = Intent(context, MainActivity::class.java).apply {
@@ -338,6 +343,111 @@ private fun BabyWidgetContent(
                 ),
             )
         }
+
+        Spacer(modifier = GlanceModifier.height(5.dp))
+
+        // 위젯 2행 원터치 빠른 기록 버튼 4개 (목욕, 이유식, 해열제, 체온)
+        Row(
+            modifier = GlanceModifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BabyActionChip(
+                modifier = GlanceModifier.defaultWeight(),
+                bgColor = Color(0xFF0891B2),
+                label = "🛁 목욕",
+                onClick = actionRunCallback<QuickBathWidgetAction>(),
+            )
+            Spacer(modifier = GlanceModifier.width(4.dp))
+            BabyActionChip(
+                modifier = GlanceModifier.defaultWeight(),
+                bgColor = Color(0xFF16A34A),
+                label = "🥣 이유식",
+                onClick = actionRunCallback<QuickFoodWidgetAction>(),
+            )
+            Spacer(modifier = GlanceModifier.width(4.dp))
+            BabyActionChip(
+                modifier = GlanceModifier.defaultWeight(),
+                bgColor = Color(0xFFDC2626),
+                label = "💊 해열제",
+                onClick = actionRunCallback<QuickMedicineWidgetAction>(),
+            )
+            Spacer(modifier = GlanceModifier.width(4.dp))
+            BabyActionChip(
+                modifier = GlanceModifier.defaultWeight(),
+                bgColor = Color(0xFF7C3AED),
+                label = "🌡️ 체온",
+                onClick = actionStartActivity(openBabyTabIntent),
+            )
+        }
+
+        Spacer(modifier = GlanceModifier.height(8.dp))
+
+        // 하단 최근 기록 3줄 + ↩️ 실행취소
+        Column(
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .background(ColorProvider(Color(0x22FFFFFF)))
+                .cornerRadius(10.dp)
+                .padding(8.dp),
+        ) {
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "최근 기록",
+                    style = TextStyle(
+                        color = ColorProvider(Color(0xFF93C5FD)),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    modifier = GlanceModifier.defaultWeight(),
+                    maxLines = 1,
+                )
+                if (recentLogs.isNotEmpty()) {
+                    Box(
+                        modifier = GlanceModifier
+                            .background(ColorProvider(Color(0x33FFFFFF)))
+                            .cornerRadius(6.dp)
+                            .clickable(actionRunCallback<UndoLatestBabyLogWidgetAction>())
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = "↩️ 최근 취소",
+                            style = TextStyle(
+                                color = ColorProvider(Color.White),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = GlanceModifier.height(4.dp))
+            if (recentLogs.isEmpty()) {
+                Text(
+                    text = "기록을 누르면 여기에 표시됩니다.",
+                    style = TextStyle(
+                        color = ColorProvider(Color(0xFF94A3B8)),
+                        fontSize = 10.sp,
+                    ),
+                    maxLines = 1,
+                )
+            } else {
+                recentLogs.forEach { log ->
+                    Text(
+                        text = formatWidgetLogLine(log, zone),
+                        style = TextStyle(
+                            color = ColorProvider(Color(0xFFE2E8F0)),
+                            fontSize = 10.sp,
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.padding(vertical = 1.dp),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -446,6 +556,31 @@ private fun buildBabyStatusLine(
     }
 
     return if (nextNapText != null) "$feedPart · $nextNapText" else feedPart
+}
+
+private fun formatWidgetLogLine(log: BabyLogEntity, zone: ZoneId): String {
+    val hm = runCatching {
+        Instant.parse(log.startedAt).atZone(zone).toLocalTime()
+            .format(DateTimeFormatter.ofPattern("HH:mm"))
+    }.getOrDefault("--:--")
+    val detail = when (log.category) {
+        "feed" -> "🍼 수유 ${log.amountMl ?: 0}ml"
+        "food" -> "🥣 ${log.foodText ?: "이유식"}"
+        "sleep" -> if (log.endedAt == null) "🌙 잠듦 (수면중)" else "😴 수면"
+        "diaper" -> when (log.diaperKind) {
+            "pee" -> "💧 소변"
+            "poop" -> "💩 대변"
+            else -> "💧💩 소변+대변"
+        }
+        "bath" -> "🛁 목욕"
+        "temp" -> "🌡️ 체온 ${log.temperature ?: ""}°C"
+        "medicine" -> "💊 ${log.memo.ifBlank { "투약" }}"
+        "growth" -> "📏 성장측정"
+        "photo" -> "📷 사진일기"
+        else -> "📝 기록"
+    }
+    val who = log.recordedByName.ifBlank { "부모" }
+    return "$hm  $detail · $who"
 }
 
 private fun formatElapsedShort(iso: String, suffix: String = " 전"): String {
