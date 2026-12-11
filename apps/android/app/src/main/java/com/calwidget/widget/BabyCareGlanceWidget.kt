@@ -241,11 +241,9 @@ private fun BabyWidgetContent(
             }
         }
 
-        Spacer(modifier = GlanceModifier.height(8.dp))
-
         // 오늘 요약 4칸
         Row(
-            modifier = GlanceModifier.fillMaxWidth(),
+            modifier = GlanceModifier.fillMaxWidth().padding(top = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BabySummaryTile(
@@ -281,8 +279,6 @@ private fun BabyWidgetContent(
             )
         }
 
-        Spacer(modifier = GlanceModifier.height(7.dp))
-
         Text(
             text = statusLine,
             style = TextStyle(
@@ -290,14 +286,12 @@ private fun BabyWidgetContent(
                 fontSize = 11.sp,
             ),
             maxLines = 1,
-            modifier = GlanceModifier.fillMaxWidth(),
+            modifier = GlanceModifier.fillMaxWidth().padding(top = 6.dp),
         )
-
-        Spacer(modifier = GlanceModifier.height(8.dp))
 
         // 위젯 원터치 빠른 기록 버튼 5개
         Row(
-            modifier = GlanceModifier.fillMaxWidth(),
+            modifier = GlanceModifier.fillMaxWidth().padding(top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BabyActionChip(
@@ -344,11 +338,9 @@ private fun BabyWidgetContent(
             )
         }
 
-        Spacer(modifier = GlanceModifier.height(5.dp))
-
         // 위젯 2행 원터치 빠른 기록 버튼 4개 (목욕, 이유식, 해열제, 체온)
         Row(
-            modifier = GlanceModifier.fillMaxWidth(),
+            modifier = GlanceModifier.fillMaxWidth().padding(top = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BabyActionChip(
@@ -380,18 +372,17 @@ private fun BabyWidgetContent(
             )
         }
 
-        Spacer(modifier = GlanceModifier.height(8.dp))
-
         // 하단 최근 기록 3줄 + ↩️ 실행취소
         Column(
             modifier = GlanceModifier
                 .fillMaxWidth()
+                .padding(top = 7.dp)
                 .background(ColorProvider(Color(0x22FFFFFF)))
                 .cornerRadius(10.dp)
                 .padding(8.dp),
         ) {
             Row(
-                modifier = GlanceModifier.fillMaxWidth(),
+                modifier = GlanceModifier.fillMaxWidth().padding(bottom = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -424,7 +415,6 @@ private fun BabyWidgetContent(
                     }
                 }
             }
-            Spacer(modifier = GlanceModifier.height(4.dp))
             if (recentLogs.isEmpty()) {
                 Text(
                     text = "기록을 누르면 여기에 표시됩니다.",
