@@ -1,5 +1,6 @@
 import React from 'react';
-import type { ThemeMode, UserPreferences } from '@cal-widget/shared';
+import type { CalendarEvent, ParsedIcsEvent, ThemeMode, UserPreferences } from '@cal-widget/shared';
+import { IcsToolbarButtons } from './CalendarExtras.tsx';
 
 interface SettingsPopoverProps {
   preferences: UserPreferences;
@@ -8,6 +9,8 @@ interface SettingsPopoverProps {
   updateStatusText: string | null;
   isCheckingUpdate: boolean;
   notificationPermission: NotificationPermission | 'unsupported';
+  events?: readonly CalendarEvent[];
+  onImportIcsEvents?: (parsed: ParsedIcsEvent[]) => Promise<number>;
   onUpdatePreferences: (patch: Partial<UserPreferences>) => Promise<void> | void;
   onToggleAutostart: (enabled: boolean) => Promise<void> | void;
   onCheckForUpdate: () => Promise<void> | void;
@@ -29,6 +32,8 @@ export function SettingsPopover({
   updateStatusText,
   isCheckingUpdate,
   notificationPermission,
+  events,
+  onImportIcsEvents,
   onUpdatePreferences,
   onToggleAutostart,
   onCheckForUpdate,
@@ -174,6 +179,12 @@ export function SettingsPopover({
         </div>
         {updateStatusText && <span className="field-hint">{updateStatusText}</span>}
       </div>
+      {events && onImportIcsEvents && (
+        <div className="settings-group">
+          <span className="field-label">캘린더 데이터 (ICS)</span>
+          <IcsToolbarButtons events={events} onImportParsedEvents={onImportIcsEvents} />
+        </div>
+      )}
     </div>
   );
 }

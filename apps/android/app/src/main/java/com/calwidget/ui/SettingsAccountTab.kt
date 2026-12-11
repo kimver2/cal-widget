@@ -1,11 +1,15 @@
 package com.calwidget.ui
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,13 +40,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import com.calwidget.data.CalendarFeatures
+import com.calwidget.data.ParsedIcsEvent
 import com.calwidget.data.local.CalendarEntity
+import com.calwidget.data.local.EventEntity
 import com.calwidget.data.remote.PendingInvitationRemote
 import io.github.jan.supabase.auth.status.SessionStatus
+import java.io.File
+import java.time.LocalDate
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -77,7 +88,23 @@ fun SettingsAccountTab(
     onRequestNotificationPermission: () -> Unit = {},
     onOpenExactAlarmSettings: () -> Unit = {},
     onSendTestNotification: () -> Unit = {},
+    events: List<EventEntity> = emptyList(),
+    onImportIcsEvents: (List<ParsedIcsEvent>) -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val icsOpenLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull()?.let { text ->
+            val parsed = CalendarFeatures.parseIcsEvents(text)
+            if (parsed.isNotEmpty()) {
+                onImportIcsEvents(parsed)
+            }
+        }
+    }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var inviteInput by remember { mutableStateOf("") }
@@ -441,6 +468,65 @@ fun SettingsAccountTab(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("테스트 알림 보내기")
+                }
+            }
+        }
+
+        // 7. 캘린더 데이터 (ICS 내보내기 / 가져오기)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+            colors = androidx.compose.material3.CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+            ),
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("캘린더 데이터 (ICS)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "다른 캘린더 앱과 .ics 파일로 일정을 주고받을 수 있습니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                val ics = CalendarFeatures.exportEventsToIcs(events, "CalWidget")
+                                val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                                val file = File(exportDir, "calwidget-${LocalDate.now()}.ics")
+                                file.writeText(ics, Charsets.UTF_8)
+                                val uri = FileProvider.getUriForFile(
+                                    context,
+                                    "${context.packageName}.fileprovider",
+                                    file
+                                )
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/calendar"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(intent, "ICS 일정 내보내기"))
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    ) {
+                        Text("📤 ICS 내보내기", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(
+                        onClick = { icsOpenLauncher.launch(arrayOf("text/calendar", "*/*")) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    ) {
+                        Text("📥 ICS 가져오기", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                    }
                 }
             }
         }

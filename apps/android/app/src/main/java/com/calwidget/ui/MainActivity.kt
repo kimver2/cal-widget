@@ -758,35 +758,6 @@ private fun CalCompanionScreen(
                             onWidgetRefresh()
                             snackbarHostState.showSnackbar("일정을 다음 주(+7일)로 복사했습니다.")
                         }
-                    },
-                    onImportIcsEvents = { parsedList ->
-                        scope.launch {
-                            val nowIso = Instant.now().toString()
-                            val uid = repo.currentUserId() ?: "local"
-                            val zoneId = ZoneId.systemDefault().id
-                            for (p in parsedList) {
-                                val entity = EventEntity(
-                                    id = UUID.randomUUID().toString(),
-                                    calendarId = defaultCalendarId,
-                                    userId = uid,
-                                    title = p.title,
-                                    description = p.description,
-                                    location = p.location,
-                                    startAt = p.startAt,
-                                    endAt = p.endAt,
-                                    isAllDay = p.isAllDay,
-                                    timezone = if (p.isAllDay) "UTC" else zoneId,
-                                    rrule = p.rrule,
-                                    createdBy = uid,
-                                    updatedBy = uid,
-                                    createdAt = nowIso,
-                                    updatedAt = nowIso,
-                                )
-                                repo.upsertLocalAndPush(entity)
-                            }
-                            onWidgetRefresh()
-                            snackbarHostState.showSnackbar("ICS 일정 ${parsedList.size}건을 가져왔습니다.")
-                        }
                     }
                 )
 
@@ -967,6 +938,7 @@ private fun CalCompanionScreen(
                     isAuthBusy = isAuthBusy,
                     authErrorMessage = authErrorMessage,
                     calendars = calendars,
+                    events = events,
                     currentUserId = repo.currentUserId(),
                     themeMode = themeMode,
                     firstDayOfWeek = firstDayOfWeek,
@@ -1026,6 +998,35 @@ private fun CalCompanionScreen(
                             onWidgetRefresh()
                             isAuthBusy = false
                             snackbarHostState.showSnackbar("로그아웃되었습니다.")
+                        }
+                    },
+                    onImportIcsEvents = { parsedList ->
+                        scope.launch {
+                            val nowIso = Instant.now().toString()
+                            val uid = repo.currentUserId() ?: "local"
+                            val zoneId = ZoneId.systemDefault().id
+                            for (p in parsedList) {
+                                val entity = EventEntity(
+                                    id = UUID.randomUUID().toString(),
+                                    calendarId = defaultCalendarId,
+                                    userId = uid,
+                                    title = p.title,
+                                    description = p.description,
+                                    location = p.location,
+                                    startAt = p.startAt,
+                                    endAt = p.endAt,
+                                    isAllDay = p.isAllDay,
+                                    timezone = if (p.isAllDay) "UTC" else zoneId,
+                                    rrule = p.rrule,
+                                    createdBy = uid,
+                                    updatedBy = uid,
+                                    createdAt = nowIso,
+                                    updatedAt = nowIso,
+                                )
+                                repo.upsertLocalAndPush(entity)
+                            }
+                            onWidgetRefresh()
+                            snackbarHostState.showSnackbar("ICS 일정 ${parsedList.size}건을 가져왔습니다.")
                         }
                     },
                     onToggleCalendarVisibility = { cal ->

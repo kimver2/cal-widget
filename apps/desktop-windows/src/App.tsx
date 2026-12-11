@@ -91,7 +91,6 @@ import { CalendarBar } from './components/CalendarBar.tsx';
 import {
   DDayBanner,
   EventSearchModal,
-  IcsToolbarButtons,
   SelectedDateBabyCard,
   WeekTimelineView,
   YearMonthPickerPopover,
@@ -1668,7 +1667,6 @@ export function App() {
           >
             검색
           </button>
-          <IcsToolbarButtons events={events} onImportParsedEvents={handleImportIcsEvents} />
           <button
             type="button"
             className="primary-btn"
@@ -1745,6 +1743,8 @@ export function App() {
                 updateStatusText={updateStatusText}
                 isCheckingUpdate={isCheckingUpdate}
                 notificationPermission={permission}
+                events={events}
+                onImportIcsEvents={handleImportIcsEvents}
                 onUpdatePreferences={handleUpdatePreferences}
                 onToggleAutostart={handleToggleAutostart}
                 onCheckForUpdate={() => runUpdateCheck(false)}

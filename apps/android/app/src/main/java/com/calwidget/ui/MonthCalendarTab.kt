@@ -1,8 +1,5 @@
 package com.calwidget.ui
 
-import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -59,16 +56,13 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
 import com.calwidget.data.CalendarFeatures
-import com.calwidget.data.ParsedIcsEvent
 import com.calwidget.data.ParsedQuickEventKo
 import com.calwidget.data.local.BabyLogEntity
 import com.calwidget.data.local.BabyProfileEntity
 import com.calwidget.data.local.CalendarEntity
 import com.calwidget.data.local.DayHighlightEntity
 import com.calwidget.data.local.EventEntity
-import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -119,7 +113,6 @@ fun MonthCalendarTab(
     onQuickCreateEvent: (ParsedQuickEventKo) -> Unit = {},
     onShiftEvent: (EventEntity, Int) -> Unit = { _, _ -> },
     onDuplicateEvent: (EventEntity, Int) -> Unit = { _, _ -> },
-    onImportIcsEvents: (List<ParsedIcsEvent>) -> Unit = {},
 ) {
     val context = LocalContext.current
     var showHighlightDialog by remember { mutableStateOf(false) }
@@ -128,20 +121,6 @@ fun MonthCalendarTab(
     var showYearMonthDialog by remember { mutableStateOf(false) }
     var showSearchDialog by remember { mutableStateOf(false) }
     var isWeekView by remember { mutableStateOf(false) }
-
-    val icsOpenLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-        }.getOrNull()?.let { text ->
-            val parsed = CalendarFeatures.parseIcsEvents(text)
-            if (parsed.isNotEmpty()) {
-                onImportIcsEvents(parsed)
-            }
-        }
-    }
 
     val cells = remember(currentMonth, firstDayOfWeek) {
         buildMonthGrid(currentMonth, firstDayOfWeek)
@@ -224,7 +203,7 @@ fun MonthCalendarTab(
             }
         }
 
-        // 1-2. 보기 전환(월간/주간) · 검색 · ICS 도구 바
+        // 1-2. 보기 전환(월간/주간) · 검색 바
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -247,34 +226,6 @@ fun MonthCalendarTab(
                 selected = false,
                 onClick = { showSearchDialog = true },
                 label = { Text("🔍 검색", fontSize = 12.sp, maxLines = 1, softWrap = false) }
-            )
-            FilterChip(
-                selected = false,
-                onClick = {
-                    runCatching {
-                        val ics = CalendarFeatures.exportEventsToIcs(filteredEvents, "CalWidget")
-                        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-                        val file = File(exportDir, "calwidget-${LocalDate.now()}.ics")
-                        file.writeText(ics, Charsets.UTF_8)
-                        val uri = FileProvider.getUriForFile(
-                            context,
-                            "${context.packageName}.fileprovider",
-                            file
-                        )
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/calendar"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        context.startActivity(Intent.createChooser(intent, "ICS 일정 내보내기"))
-                    }
-                },
-                label = { Text("📤 ICS 내보내기", fontSize = 12.sp, maxLines = 1, softWrap = false) }
-            )
-            FilterChip(
-                selected = false,
-                onClick = { icsOpenLauncher.launch(arrayOf("text/calendar", "*/*")) },
-                label = { Text("📥 ICS 가져오기", fontSize = 12.sp, maxLines = 1, softWrap = false) }
             )
         }
 
